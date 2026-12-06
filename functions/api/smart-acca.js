@@ -10,6 +10,40 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // Groq shut down llama-3.3-70b-versatile on 2026-08-16 (404 model_not_found); gpt-oss-120b is its
 // documented replacement. SMART_ACCA_GROQ_MODEL overrides it without a deploy.
 const GROQ_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"];
+
+/**
+ * Groq validates JSON before returning it, so a model that writes prose, a 0-1 fraction, or gets
+ * cut off at max_tokens comes back as `400 json_validate_failed` instead of a body we can repair.
+ * Constrained decoding removes that whole class of error; json_object stays as the fallback for
+ * any model that does not accept a schema.
+ */
+const PICK_SCHEMA = {
+  type: "object",
+  properties: {
+    picks: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          index: { type: "integer" },
+          probability: { type: "integer" },
+        },
+        required: ["index", "probability"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["picks"],
+  additionalProperties: false,
+};
+
+const GROQ_RESPONSE_FORMATS = [
+  {
+    type: "json_schema",
+    json_schema: { name: "smart_acca_picks", strict: true, schema: PICK_SCHEMA },
+  },
+  { type: "json_object" },
+];
 const KV_BINDING = "FOOTBALL_DATA";
 const MATCHES_KEY = "feed-matches";
 const HORIZON_KEY = "feed-matches-horizon";
@@ -641,38 +675,53 @@ async function rankWithGroq(matches, apiKey, preferredModel, legCount) {
   const callGroq = async (extra) => {
     const send = extra ? [...messages, ...extra] : messages;
     let lastError = "";
+    let lastStatus = 0;
     let response = null;
 
-    // Groq retires model ids (404/400 model_not_found), so fall through the known-good list
-    // instead of failing the whole refresh.
+    // Two independent failure modes, both worth a retry rather than a dead refresh:
+    //   - Groq retires model ids (404/400 model_not_found).
+    //   - A best-effort JSON mode can come back as 400 json_validate_failed (the model wrote a
+    //     fraction, prose, or got cut off), so fall back to the other response format.
     for (const model of models) {
-      response = await fetch(GROQ_URL, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.2,
-          max_tokens: 1600,
-          response_format: { type: "json_object" },
-          messages: send,
-        }),
-        signal: AbortSignal.timeout(25_000),
-      });
-      if (response.ok) break;
+      for (const responseFormat of GROQ_RESPONSE_FORMATS) {
+        response = await fetch(GROQ_URL, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0.2,
+            // gpt-oss spends completion budget on reasoning, so a tight cap truncated the JSON
+            // mid-object and surfaced as json_validate_failed.
+            max_tokens: 3000,
+            response_format: responseFormat,
+            messages: send,
+          }),
+          signal: AbortSignal.timeout(25_000),
+        });
+        if (response.ok) break;
 
-      const detail = await response.text().catch(() => "");
-      lastError = detail.slice(0, 240);
-      const modelProblem =
-        (response.status === 404 || response.status === 400) && /model/i.test(detail);
-      if (!modelProblem) break;
+        lastStatus = response.status;
+        const detail = await response.text().catch(() => "");
+        lastError = detail.slice(0, 300);
+
+        // 401/403/429 mean the key or the quota, not the request shape: stop immediately.
+        const retryable =
+          response.status === 404 ||
+          response.status === 400 ||
+          response.status === 422;
+        if (!retryable) {
+          throw new Error(`Groq analysis failed (HTTP ${lastStatus}): ${lastError}`);
+        }
+      }
+      if (response?.ok) break;
     }
 
     if (!response?.ok) {
       throw new Error(
-        `Groq analysis failed (HTTP ${response?.status ?? 0})${lastError ? `: ${lastError}` : "."}`,
+        `Groq analysis failed (HTTP ${lastStatus || 0})${lastError ? `: ${lastError}` : "."}`,
       );
     }
     const payload = await response.json().catch(() => null);
