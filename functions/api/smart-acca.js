@@ -43,7 +43,54 @@ const GROQ_RESPONSE_FORMATS = [
     json_schema: { name: "smart_acca_picks", strict: true, schema: PICK_SCHEMA },
   },
   { type: "json_object" },
+  // Last resort: no format at all, so nothing is pre-validated by Groq. The reply may carry
+  // reasoning prose around the object, which `parseJsonLoose` digs out.
+  null,
 ];
+
+/** JSON.parse, then a brace-matching scan for the first complete object in a noisy reply. */
+function parseJsonLoose(content) {
+  const raw = String(content ?? "")
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "");
+  if (!raw) return null;
+
+  try {
+    return JSON.parse(raw);
+  } catch {
+    // Fall through to the scan.
+  }
+
+  const start = raw.indexOf("{");
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === "{") depth += 1;
+    else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        try {
+          return JSON.parse(raw.slice(start, index + 1));
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
 const KV_BINDING = "FOOTBALL_DATA";
 const MATCHES_KEY = "feed-matches";
 const HORIZON_KEY = "feed-matches-horizon";
@@ -619,56 +666,53 @@ const pickKey = (match) => `${match.home}|${match.away}|${match.market ?? "1X2"}
 
 async function rankWithGroq(matches, apiKey, preferredModel, legCount) {
   const slipName = legCount === 2 ? "double" : legCount === 3 ? "treble" : `${legCount}-fold`;
-  const messages = [
-    {
-      role: "system",
-      content:
-        `You are a football betting analyst building a ${legCount}-leg ${slipName} ` +
-        `(a ${legCount}-selection accumulator) from the day's best bets. ` +
-        "Candidates span several markets: 1X2, double chance, " +
-        "both teams to score, and over/under on goals, corners and bookings. " +
-        "For every candidate you receive the market and selection, the SportyTrader editorial tip " +
-        "or model probability, the live SportyBet price, and — when the competition is covered — " +
-        "both teams' league position, points, points-per-game, recent form string (most recent " +
-        "last) and goal record. " +
-        "Judge each selection independently and estimate its TRUE probability of winning, from 1 " +
-        "to 99 percent. Weigh the tip, price, table gap, recent form, goals scored and conceded, " +
-        "and how that fixture's profile fits the market (a leaky pair of defences lifts overs and " +
-        "both-teams-to-score; a lopsided table gap lifts the favourite's result and double chance). " +
-        `Then choose exactly ${legCount} with the best combination of high win probability and ` +
-        "value against the price, one leg per fixture. Do not spread probabilities into a tidy " +
-        "sequence and do not copy the example number. " +
-        "You have no injury, suspension, team-news or head-to-head feed, so never claim to know " +
-        "line-ups, injuries, transfers or past meetings — reason only from the data supplied. " +
-        "Do not invent facts or change a selection. Return JSON only in this exact shape: " +
-        '{"picks":[{"index":0,"probability":64}]}. ' +
-        `Return exactly ${legCount} picks. ` +
-        "Use each candidate's position in the input array as index, and probability as that " +
-        "selection's estimated chance of winning in whole percent (never 0, 1 or a 0-1 fraction).",
-    },
-    {
-      role: "user",
-      content: JSON.stringify(
-        matches.map(
-          ({ home, away, league, market, selection, sourceTip, modelProbability, odds, kickoff, standings }) => ({
-            home,
-            away,
-            league,
-            market,
-            selection,
-            source: sourceTip,
-            sportyTraderProbability: modelProbability ?? null,
-            sportyBetOdds: odds,
-            bookImpliedProbability: Number.isFinite(Number(odds))
-              ? Number((100 / Number(odds)).toFixed(1))
-              : null,
-            kickoff,
-            standings: standings ?? null,
-          }),
-        ),
-      ),
-    },
-  ];
+  const instructions =
+    `You are a football betting analyst building a ${legCount}-leg ${slipName} ` +
+    `(a ${legCount}-selection accumulator) from the day's best bets. ` +
+    "Candidates span several markets: 1X2, double chance, " +
+    "both teams to score, and over/under on goals, corners and bookings. " +
+    "For every candidate you receive the market and selection, the SportyTrader editorial tip " +
+    "or model probability, the live SportyBet price, and — when the competition is covered — " +
+    "both teams' league position, points, points-per-game, recent form string (most recent " +
+    "last) and goal record. " +
+    "Judge each selection independently and estimate its TRUE probability of winning, from 1 " +
+    "to 99 percent. Weigh the tip, price, table gap, recent form, goals scored and conceded, " +
+    "and how that fixture's profile fits the market (a leaky pair of defences lifts overs and " +
+    "both-teams-to-score; a lopsided table gap lifts the favourite's result and double chance). " +
+    `Then choose exactly ${legCount} with the best combination of high win probability and ` +
+    "value against the price, one leg per fixture. Do not spread probabilities into a tidy " +
+    "sequence and do not copy the example number. " +
+    "You have no injury, suspension, team-news or head-to-head feed, so never claim to know " +
+    "line-ups, injuries, transfers or past meetings — reason only from the data supplied. " +
+    "Do not invent facts or change a selection. Return JSON only in this exact shape: " +
+    '{"picks":[{"index":0,"probability":64}]}. ' +
+    `Return exactly ${legCount} picks. ` +
+    "Use each candidate's position in the input array as index, and probability as that " +
+    "selection's estimated chance of winning in whole percent (never 0, 1 or a 0-1 fraction).";
+
+  const candidates = JSON.stringify(
+    matches.map(
+      ({ home, away, league, market, selection, sourceTip, modelProbability, odds, kickoff, standings }) => ({
+        home,
+        away,
+        league,
+        market,
+        selection,
+        source: sourceTip,
+        sportyTraderProbability: modelProbability ?? null,
+        sportyBetOdds: odds,
+        bookImpliedProbability: Number.isFinite(Number(odds))
+          ? Number((100 / Number(odds)).toFixed(1))
+          : null,
+        kickoff,
+        standings: standings ?? null,
+      }),
+    ),
+  );
+
+  // Groq's reasoning-model guidance is explicit: keep every instruction in the user message rather
+  // than a system prompt, so the whole brief lives in one turn.
+  const messages = [{ role: "user", content: `${instructions}\n\nCandidates (JSON array):\n${candidates}` }];
 
   const models = [...new Set([preferredModel, ...GROQ_MODELS].filter(Boolean))];
 
@@ -676,65 +720,78 @@ async function rankWithGroq(matches, apiKey, preferredModel, legCount) {
     const send = extra ? [...messages, ...extra] : messages;
     let lastError = "";
     let lastStatus = 0;
-    let response = null;
+    let settled = null;
 
-    // Two independent failure modes, both worth a retry rather than a dead refresh:
-    //   - Groq retires model ids (404/400 model_not_found).
-    //   - A best-effort JSON mode can come back as 400 json_validate_failed (the model wrote a
-    //     fraction, prose, or got cut off), so fall back to the other response format.
+    // Independent failure modes, each worth a retry rather than a dead refresh:
+    //   - a retired model id (404/400 model_not_found);
+    //   - json_validate_failed, which on gpt-oss almost always means an EMPTY completion: the
+    //     model looped in reasoning and spent the whole completion budget (temperature below 0.5
+    //     is the documented trigger), so Groq validated "" and answered 400;
+    //   - a 200 whose content is empty or unparseable for the same reason.
     for (const model of models) {
       for (const responseFormat of GROQ_RESPONSE_FORMATS) {
-        response = await fetch(GROQ_URL, {
+        const body = {
+          model,
+          // gpt-oss recommends 0.5-0.7; lower values repeat or go incoherent until the budget runs out.
+          temperature: 0.6,
+          top_p: 0.95,
+          max_completion_tokens: 4096,
+          messages: send,
+        };
+        if (responseFormat) body.response_format = responseFormat;
+        // Only the gpt-oss fallbacks accept reasoning_effort, and "low" leaves the budget for JSON.
+        if (/gpt-oss/i.test(model)) body.reasoning_effort = "low";
+
+        const response = await fetch(GROQ_URL, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiKey}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({
-            model,
-            temperature: 0.2,
-            // gpt-oss spends completion budget on reasoning, so a tight cap truncated the JSON
-            // mid-object and surfaced as json_validate_failed.
-            max_tokens: 3000,
-            response_format: responseFormat,
-            messages: send,
-          }),
-          signal: AbortSignal.timeout(25_000),
+          body: JSON.stringify(body),
+          // Reasoning plus a full slate occasionally runs past 25s.
+          signal: AbortSignal.timeout(40_000),
         });
-        if (response.ok) break;
 
-        lastStatus = response.status;
-        const detail = await response.text().catch(() => "");
-        lastError = detail.slice(0, 300);
+        if (!response.ok) {
+          lastStatus = response.status;
+          const detail = await response.text().catch(() => "");
+          lastError = detail.slice(0, 300);
 
-        // 401/403/429 mean the key or the quota, not the request shape: stop immediately.
-        const retryable =
-          response.status === 404 ||
-          response.status === 400 ||
-          response.status === 422;
-        if (!retryable) {
-          throw new Error(`Groq analysis failed (HTTP ${lastStatus}): ${lastError}`);
+          // 401/403/429 mean the key or the quota, not the request shape: stop immediately.
+          const retryable =
+            response.status === 404 || response.status === 400 || response.status === 422;
+          if (!retryable) {
+            throw new Error(`Groq analysis failed (HTTP ${lastStatus}): ${lastError}`);
+          }
+          continue;
         }
+
+        const payload = await response.json().catch(() => null);
+        const content = payload?.choices?.[0]?.message?.content;
+        const parsed =
+          typeof content === "string" && content.trim() ? parseJsonLoose(content) : null;
+
+        if (parsed !== null) {
+          settled = parsed;
+          break;
+        }
+
+        lastStatus = 200;
+        lastError =
+          typeof content === "string" && content.trim()
+            ? "Groq returned unreadable JSON."
+            : "Groq returned an empty completion (reasoning used the whole token budget).";
       }
-      if (response?.ok) break;
+      if (settled !== null) break;
     }
 
-    if (!response?.ok) {
+    if (settled === null) {
       throw new Error(
         `Groq analysis failed (HTTP ${lastStatus || 0})${lastError ? `: ${lastError}` : "."}`,
       );
     }
-    const payload = await response.json().catch(() => null);
-    const content = payload?.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || !content.trim()) {
-      throw new Error("Groq returned an empty analysis.");
-    }
-
-    try {
-      return JSON.parse(content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
-    } catch {
-      throw new Error("Groq returned an unreadable analysis.");
-    }
+    return settled;
   };
 
   let result = await callGroq(null);
