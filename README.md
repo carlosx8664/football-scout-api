@@ -135,6 +135,40 @@ deployments need their own copy unless you mark the secret for *All environments
 
 Add the Actions ones under **Settings → Secrets and variables → Actions → New repository secret**.
 
+### 3b. Protect the site with Cloudflare Access
+
+Every `/api/*` request passes through `functions/api/_middleware.js`, which verifies the
+Cloudflare Access token (`Cf-Access-Jwt-Assertion`) itself, so the API stays closed even if Access
+is misconfigured. **Without the variables below the API answers 503**, so set up Access first,
+then the variables, then deploy.
+
+1. **Zero Trust → Access → Applications → Add → Self-hosted.** Add every hostname the site is
+   served on: `<project>.pages.dev`, `*.<project>.pages.dev` (preview deployments) and any custom
+   domain. The Pages "Enable access policy" toggle alone protects previews only, not production.
+   Pick a session duration (e.g. 30 days, so the installed PWA rarely asks you to sign in).
+2. **Policy "Owner"**: action *Allow*, include *Emails* = your address, login method One-time PIN.
+3. **Policy "Extension"**: action *Service Auth*, include *Service Token* = a new token (e.g.
+   `oddtor-extension`). Service tokens are ignored by *Allow* policies. Paste the client id and
+   secret only into the extension's side panel (Settings), never into git or `.dev.vars`.
+4. **Public path overrides** (exact paths) so the PWA can still be installed — browsers fetch the
+   manifest without cookies: `/manifest.json`, `/icon-192.png`, `/icon-512.png`, `/favicon.png`.
+   Leave `/api/*`, `/sw.js` and the app pages protected.
+5. **CORS**: enable *Bypass options requests to origin*. The middleware answers preflights itself
+   and only for the origins in `ACCESS_ALLOWED_ORIGINS`; a preflight never reaches an endpoint.
+6. **Pages variables** (Production and Preview):
+
+| Variable | Value |
+|---|---|
+| `ACCESS_TEAM_DOMAIN` | `<team>.cloudflareaccess.com` |
+| `ACCESS_AUD` | The application's *Application Audience (AUD) Tag* (comma-separate several) |
+| `ACCESS_ALLOWED_ORIGINS` | `chrome-extension://<id>` from `chrome://extensions` (comma-separate several) |
+
+Then check: signed out, `/api/wallets` is refused; the dashboard works after signing in; the
+extension loads the arb feed once its service token is saved.
+
+Local `wrangler pages dev` has no Access in front of it: set `ACCESS_DEV_BYPASS=1` in `.dev.vars`.
+The flag is honoured only on `localhost`, `127.0.0.1` and `[::1]`. Middleware tests: `npm test`.
+
 ### 4. Publish the feeds
 
 Actions → **Odds refresh** → *Run workflow*, or locally:
@@ -473,15 +507,16 @@ cd workers/dispatch-trigger
 
 # Fine-grained PAT scoped to this repo with "Actions: Read and write".
 npx wrangler secret put GH_DISPATCH_TOKEN --config wrangler.jsonc
-# Optional shared secret for the manual endpoint.
-npx wrangler secret put TRIGGER_KEY --config wrangler.jsonc
 
 cd ../.. && npm run worker:deploy
 ```
 
 - Cron Trigger: `*/15 * * * *` (UTC). Cloudflare allows 5 per account on the free plan, and the
   job is a single `fetch()` so it stays well inside the 10 ms CPU allowance.
-- Manual test: `curl -X POST "https://oddtor-dispatch-trigger.<subdomain>.workers.dev/?key=<TRIGGER_KEY>"`.
+- No public URL: both Workers set `workers_dev: false` and `preview_urls: false`, so their manual
+  HTTP handlers are unreachable from the internet. For a manual refresh use Actions → **Odds
+  refresh** → *Run workflow*; to test a cron handler locally run `npx wrangler dev --config
+  <worker>/wrangler.jsonc` and request `http://localhost:8787/cdn-cgi/local/scheduled`.
 - `odds-refresh.yml` has no `schedule:` of its own — the Worker is the only trigger, so a run can
   never be duplicated. Its `concurrency` group still guards against overlap.
 - Secrets stay in Cloudflare; nothing is shared with a third-party scheduler.

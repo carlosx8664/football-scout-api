@@ -13,6 +13,7 @@
     "worker:live:deploy": "wrangler deploy --config workers/live-scores-worker/wrangler.jsonc",
     "worker:live:dry-run": "wrangler deploy --config workers/live-scores-worker/wrangler.jsonc --dry-run",
     "lint": "oxlint",
+    "test": "node --test \"tests/**/*.test.js\"",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate": "wrangler d1 migrations apply DB --remote",
     "sync:live": "wrangler d1 export DB --remote --output=live.sql --skip-confirmation && npx rimraf .wrangler/state/v3/d1 && wrangler d1 execute DB --local --file=live.sql --yes && wrangler kv key get feed-matches --binding=FOOTBALL_DATA --remote > matches.json && wrangler kv key put feed-matches --binding=FOOTBALL_DATA --local --path=matches.json && wrangler kv key get feed-arbs --binding=FOOTBALL_DATA --remote > arbs.json && wrangler kv key put feed-arbs --binding=FOOTBALL_DATA --local --path=arbs.json",

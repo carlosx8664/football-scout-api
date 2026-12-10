@@ -1,6 +1,14 @@
 ﻿# Local-only secrets for `wrangler pages dev` / `npm run preview`.
 # Copy to `.dev.vars` (gitignored) and fill in real values.
 
+# Cloudflare Access (functions/api/_middleware.js). Local dev has no Access in front of it, so
+# skip the token check here; the flag is honoured only on localhost/127.0.0.1/[::1].
+ACCESS_DEV_BYPASS=1
+# Production values live in Pages variables, not here (see README "Protect the site").
+# ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com
+# ACCESS_AUD=<application AUD tag>
+# ACCESS_ALLOWED_ORIGINS=chrome-extension://<extension id>
+
 # Free-tier vision for the bet builder. https://aistudio.google.com/apikey
 # A busy football day is ~10 slips, far inside the free quota; repeats hit the KV cache and
 # cost nothing.

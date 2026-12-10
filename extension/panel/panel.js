@@ -7,6 +7,7 @@
  */
 import { allocateStakes, CAMOUFLAGE_MUG_PCT, camouflageStake, DEFAULT_SETTINGS } from '../shared/stakes.js';
 import { fetchFeed } from '../shared/feed.js';
+import { ACCESS_ID_KEY, ACCESS_SECRET_KEY, dashboardFetch } from '../shared/auth.js';
 
 const SUPPORTED = new Set(['SportyBet', 'BetBoro']);
 const $ = (id) => document.getElementById(id);
@@ -56,6 +57,8 @@ const ui = {
   tolInput: $('tolInput'),
   refreshInput: $('refreshInput'),
   apiBaseEdit: $('apiBaseEdit'),
+  accessIdInput: $('accessIdInput'),
+  accessSecretInput: $('accessSecretInput'),
   saveSettingsBtn: $('saveSettingsBtn'),
   feedMeta: $('feedMeta'),
   arbCount: $('arbCount'),
@@ -147,6 +150,26 @@ async function loadSettings() {
     ? String(state.settings.smartAccaLegs)
     : '4';
   ui.setup.hidden = Boolean(state.settings.apiBase);
+  await loadAccessFields();
+}
+
+/**
+ * Shows the saved service-token id. The secret is never written back into the page: the field
+ * stays empty and its placeholder says whether one is stored.
+ */
+async function loadAccessFields() {
+  const stored = await chrome.storage.local.get({ [ACCESS_ID_KEY]: '', [ACCESS_SECRET_KEY]: '' });
+  ui.accessIdInput.value = stored[ACCESS_ID_KEY];
+  ui.accessSecretInput.value = '';
+  ui.accessSecretInput.placeholder = stored[ACCESS_SECRET_KEY]
+    ? 'Saved — leave blank to keep'
+    : 'Service token client secret';
+}
+
+/** Dashboard API call; Cloudflare Access service-token headers are added when configured. */
+function apiFetch(path, init) {
+  const base = state.settings.apiBase;
+  return dashboardFetch(base, `${base}${path}`, init);
 }
 
 function normaliseBase(raw) {
@@ -755,7 +778,7 @@ async function scanImage(blob, name) {
       name || (image.type === 'image/jpeg' ? 'betslip.jpg' : 'betslip.png'),
     );
 
-    const response = await fetch(`${state.settings.apiBase}/api/bet-builder/extract`, {
+    const response = await apiFetch(`/api/bet-builder/extract`, {
       method: 'POST',
       body,
     });
@@ -1048,7 +1071,7 @@ async function applySmartAccaDefaultStake() {
   const simulation = ui.smartAccaMode.value === 'simulation';
   try {
     const query = simulation ? '?simulation=1' : '?simulation=0';
-    const response = await fetch(`${state.settings.apiBase}/api/wallets${query}`);
+    const response = await apiFetch(`/api/wallets${query}`);
     if (!response.ok) return;
     const payload = await response.json().catch(() => null);
     const wallet = (payload?.wallets ?? []).find((row) =>
@@ -1108,7 +1131,7 @@ async function clearSmartAccaUsed() {
   }
   if (!state.settings.apiBase) return;
   try {
-    await fetch(`${state.settings.apiBase}/api/smart-acca`, {
+    await apiFetch(`/api/smart-acca`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ day: localDay(), reset: true }),
@@ -1138,7 +1161,7 @@ async function refreshSmartAcca() {
   renderSmartAcca();
   smartAccaSay(`Scraping today’s predictions and asking Groq for the best ${smartAccaSlipName(legs)}…`);
   try {
-    const response = await fetch(`${state.settings.apiBase}/api/smart-acca`, {
+    const response = await apiFetch(`/api/smart-acca`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1186,7 +1209,7 @@ async function markSmartAccaUsed() {
   await rememberSmartAccaUsed(keys);
   if (!state.settings.apiBase) return;
   try {
-    await fetch(`${state.settings.apiBase}/api/smart-acca`, {
+    await apiFetch(`/api/smart-acca`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ day: localDay(), mark: keys }),
@@ -1212,7 +1235,7 @@ async function logSmartAccaBatch(bookie) {
     .map((match) => `${match.home} ${match.selection}`)
     .join(' · ')
     .slice(0, 200);
-  const response = await fetch(`${state.settings.apiBase}/api/active-bets`, {
+  const response = await apiFetch(`/api/active-bets`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -1244,7 +1267,7 @@ async function addSmartAccaToSportyBet() {
   renderSmartAcca();
   smartAccaSay('Creating the SportyBet slip and logging it…');
   try {
-    const response = await fetch(`${state.settings.apiBase}/api/bet-builder/share`, {
+    const response = await apiFetch(`/api/bet-builder/share`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ selections: matches.map((match) => match.booking) }),
@@ -1512,6 +1535,19 @@ ui.saveSettingsBtn.addEventListener('click', async () => {
     say(String(error?.message || error));
     return;
   }
+
+  // Service token: an empty id clears both halves; a blank secret keeps the stored one.
+  const accessId = ui.accessIdInput.value.trim();
+  const accessSecret = ui.accessSecretInput.value.trim();
+  if (!accessId) {
+    await chrome.storage.local.remove([ACCESS_ID_KEY, ACCESS_SECRET_KEY]);
+  } else {
+    await chrome.storage.local.set({
+      [ACCESS_ID_KEY]: accessId,
+      ...(accessSecret ? { [ACCESS_SECRET_KEY]: accessSecret } : {}),
+    });
+  }
+  await loadAccessFields();
 
   await chrome.storage.local.set(next);
   state.settings = { ...state.settings, ...next };

@@ -7,6 +7,8 @@
  * "feed unavailable" rather than a believable "0 arbs" snapshot.
  */
 
+import { dashboardFetch } from './auth.js';
+
 /** A single cold-edge or KV hiccup is the usual cause of a miss; retry before falling back. */
 const RETRY_DELAYS_MS = [300, 1000];
 /** Older than this and the static file is stale by definition. */
@@ -37,7 +39,7 @@ function delay(ms, signal) {
 }
 
 async function fetchJson(base, path, signal) {
-  const response = await fetch(base + path, { cache: 'no-store', signal });
+  const response = await dashboardFetch(base, base + path, { cache: 'no-store', signal });
   if (!response.ok) {
     const error = new Error(`${path} → HTTP ${response.status}`);
     error.status = response.status;
