@@ -210,6 +210,7 @@
         section: leg.section,
         outcome: leg.outcome,
         verified: true,
+        slipMarket: slipMarketName(leg.section),
       };
     }
 
@@ -224,8 +225,103 @@
       section: fill(entry.section, line),
       outcome: fill(template, line),
       verified: entry.verified !== false,
+      slipMarket: slipMarketName(entry.section),
     };
   }
 
-  globalThis.__betboroMarkets = { version: 1, BETBORO_MARKETS, resolveBetboroMarket };
+  /**
+   * The market name BetBoro prints on a betslip row, by the card header the tile was clicked in.
+   * Taken from BetBoro's own odds API (`market_name`), which the slip uses verbatim. Markets not
+   * listed here keep the older outcome-text check.
+   */
+  const SLIP_MARKETS = {
+    'MATCH RESULT': 'Match Result',
+    'DOUBLE CHANCE': 'Double Chance',
+    'BOTH TEAMS TO SCORE': 'Both Teams to Score',
+    'TOTAL GOALS OVER/UNDER': 'Total Goals Over/Under',
+    'TOTAL CORNERS OVER/UNDER': 'Total Corners Over/Under',
+    'TOTAL CARDS OVER/UNDER': 'Total Cards Over/Under',
+  };
+
+  const slipMarketName = (section) => SLIP_MARKETS[String(section ?? '').toUpperCase()] ?? null;
+
+  /**
+   * The selection name BetBoro prints for an outcome, built from the row's own team names:
+   * BetBoro writes "Liverpool FC", "Draw", "Liverpool FC or Draw", "Draw or Leeds United",
+   * "Over 2.5", "Yes" — never "Home" or "1X".
+   */
+  function slipSelectionName(outcome, home, away) {
+    const value = String(outcome ?? '').trim();
+    switch (value.toLowerCase()) {
+      case 'home':
+        return home || null;
+      case 'away':
+        return away || null;
+      case 'draw':
+        return 'Draw';
+      case 'home or draw':
+        return home ? `${home} or Draw` : null;
+      case 'draw or away':
+        return away ? `Draw or ${away}` : null;
+      case 'home or away':
+        return home && away ? `${home} or ${away}` : null;
+      default:
+        return value || null;
+    }
+  }
+
+  /** "Sheffield United V Burnley FC" -> { home, away }; the fixture line on every slip row. */
+  function parseFixtureLine(text) {
+    const value = String(text ?? '').replace(/\s+/g, ' ').trim();
+    if (value.length > 130) return null;
+    const hit = /^(.{2,60}?) v (.{2,60})$/i.exec(value);
+    return hit ? { home: hit[1].trim(), away: hit[2].trim() } : null;
+  }
+
+  const slipText = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+  /**
+   * True when a slip row (its fixture and the texts inside it) is exactly the spec's selection:
+   * BetBoro's market name, and the selection name for this row's teams. "Over 1.5" or the
+   * match-result "Liverpool FC" can never pass for "Over 2.5" or "Liverpool FC or Draw".
+   */
+  function slipRowMatches(row, spec) {
+    const market = slipText(spec?.slipMarket);
+    const selection = slipText(slipSelectionName(spec?.outcome, row?.home, row?.away));
+    if (!market || !selection) return false;
+    const texts = (row?.texts ?? []).map(slipText);
+    // A badge can share the market's element ("Match Result 2UP"), so allow a short suffix.
+    const hasMarket = texts.some(
+      (text) => text === market || (text.startsWith(`${market} `) && text.length <= market.length + 8),
+    );
+    return hasMarket && texts.includes(selection);
+  }
+
+  const significant = (name) =>
+    slipText(name)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9 ]/g, ' ')
+      .split(' ')
+      .filter((token) => token.length >= 3 && !['fc', 'afc', 'cf', 'sc', 'club', 'the'].includes(token));
+
+  /** Loose team-name match between the job's names and BetBoro's (one shared word each side). */
+  function sameFixture(row, home, away) {
+    const shares = (left, right) => {
+      const words = new Set(significant(right));
+      return significant(left).some((word) => words.has(word));
+    };
+    return Boolean(home && away && shares(row?.home, home) && shares(row?.away, away));
+  }
+
+  globalThis.__betboroMarkets = {
+    version: 1,
+    BETBORO_MARKETS,
+    resolveBetboroMarket,
+    slipMarketName,
+    slipSelectionName,
+    parseFixtureLine,
+    slipRowMatches,
+    sameFixture,
+  };
 })();

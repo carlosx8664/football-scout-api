@@ -152,6 +152,64 @@
     return null;
   }
 
+  /* ------------------------------------------------------------ betslip rows
+   *
+   * Every BetBoro slip row reads: selection name, market name, league, "Home V Away". A row is
+   * found from its fixture line, widened up to (not past) the next row. The dictionary then says
+   * whether the row is exactly the leg: BetBoro's market name and its selection name for that
+   * row's teams ("Liverpool FC or Draw"), so a neighbouring market can never pass for it.
+   */
+  function slipRows(slip) {
+    if (!slip) return [];
+    const lines = [...slip.querySelectorAll('*')].filter(
+      (node) =>
+        M.parseFixtureLine(A.textOf(node)) &&
+        ![...node.children].some((child) => M.parseFixtureLine(A.textOf(child))),
+    );
+    return lines.map((line) => {
+      let node = line;
+      for (let depth = 0; depth < 6; depth += 1) {
+        const parent = node.parentElement;
+        if (!parent || parent === slip || !slip.contains(parent)) break;
+        if (lines.some((other) => other !== line && parent.contains(other))) break;
+        node = parent;
+      }
+      const fixture = M.parseFixtureLine(A.textOf(line));
+      const texts = [node, ...node.querySelectorAll('*')].map((item) => A.textOf(item)).filter(Boolean);
+      // Prices move while the slip is open, so they are left out of the row's identity.
+      const signature = A.textOf(node).replace(/\b\d{1,3}\.\d{2}\b/g, '#');
+      return { node, home: fixture.home, away: fixture.away, texts, signature };
+    });
+  }
+
+  function rowCounts(slip) {
+    const counts = new Map();
+    for (const row of slipRows(slip)) counts.set(row.signature, (counts.get(row.signature) ?? 0) + 1);
+    return counts;
+  }
+
+  /** Rows that were not in the slip when `before` was taken. */
+  function newRows(slip, before) {
+    const left = new Map(before);
+    return slipRows(slip).filter((row) => {
+      const count = left.get(row.signature) ?? 0;
+      if (count > 0) {
+        left.set(row.signature, count - 1);
+        return false;
+      }
+      return true;
+    });
+  }
+
+  /** The row's own price: the first element holding nothing but a two-decimal number. */
+  function rowOdds(row) {
+    for (const node of [row.node, ...row.node.querySelectorAll('*')]) {
+      const text = A.textOf(node);
+      if (/^\d{1,3}\.\d{2}$/.test(text)) return Number(text);
+    }
+    return null;
+  }
+
   const BETSLIP_COUNT_AT_START = /^betslip\s*(\d{0,3})(?!\d)/i;
 
   /**
@@ -248,6 +306,18 @@
     const wantsStake = Number(leg.stake) > 0;
 
     const matchesOutcome = (slip) => slip && namesOutcome(slip, spec);
+    // Markets whose slip wording is known are checked row by row (see slipRows).
+    const confirmable = Boolean(spec.slipMarket);
+    const jobHome = String(message.arb?.home ?? '');
+    const jobAway = String(message.arb?.away ?? '');
+    const rowIsLeg = (row) => M.slipRowMatches(row, spec);
+    /** This fixture's row for the leg, when the slip already holds it (no click needed). */
+    const existingRow = (candidate) =>
+      jobHome && jobAway
+        ? slipRows(candidate).find((item) => rowIsLeg(item) && M.sameFixture(item, jobHome, jobAway)) ?? null
+        : null;
+    const alreadyInSlip = (candidate) =>
+      confirmable ? Boolean(existingRow(candidate)) : matchesOutcome(candidate);
 
     // 0. Start from an empty slip: a leftover selection would ride along with ours.
     const stale = A.findSlip();
@@ -260,10 +330,11 @@
 
     let slip = await A.waitFor(() => {
       const candidate = A.findSlip();
-      return matchesOutcome(candidate) ? candidate : null;
+      return candidate && alreadyInSlip(candidate) ? candidate : null;
     }, { timeout: 5000 });
 
     let tileOdds = null;
+    let row = confirmable && slip ? existingRow(slip) : null;
 
     if (!slip) {
       // A closed betslip unmounts its rows, so findSlip() cannot see a selection it still holds.
@@ -298,6 +369,7 @@
         }
       }
 
+      const before = rowCounts(A.findSlip());
       openTab(spec.tab);
       await A.sleep(900);
 
@@ -313,10 +385,33 @@
       }
       tileOdds = selected.odds;
 
-      slip = await A.waitFor(() => {
-        const candidate = A.findSlip();
-        return matchesOutcome(candidate) ? candidate : null;
-      }, { timeout: 20000 });
+      if (confirmable) {
+        let fresh = [];
+        const found = await A.waitFor(() => {
+          const candidate = A.findSlip();
+          fresh = newRows(candidate, before);
+          const hit = fresh.find(rowIsLeg);
+          return hit ? { slip: candidate, row: hit } : null;
+        }, { timeout: 20000 });
+        if (!found) {
+          const wrong = fresh[0];
+          const wanted = wrong ? M.slipSelectionName(spec.outcome, wrong.home, wrong.away) : spec.outcome;
+          return {
+            status: 'failed',
+            message: wrong
+              ? `${BOOK}'s slip shows "${A.textOf(wrong.node).slice(0, 90)}", ` +
+                `not "${wanted}" in ${spec.slipMarket}. Remove that selection from the slip before placing.`
+              : `The ${BOOK} betslip did not show "${spec.outcome}" in ${spec.slipMarket}. Nothing filled.`,
+          };
+        }
+        slip = found.slip;
+        row = found.row;
+      } else {
+        slip = await A.waitFor(() => {
+          const candidate = A.findSlip();
+          return matchesOutcome(candidate) ? candidate : null;
+        }, { timeout: 20000 });
+      }
     }
 
     if (!slip) {
@@ -329,7 +424,7 @@
       };
     }
 
-    const observed = A.readSlipOdds(slip, expected) ?? tileOdds;
+    const observed = (row ? rowOdds(row) : A.readSlipOdds(slip, expected)) ?? tileOdds;
     const check = A.oddsCheck(expected, observed, tolerance, message.ignoreOdds);
     if (!check.ok) return { status: 'aborted', observedOdds: observed, message: check.message };
 
@@ -347,7 +442,9 @@
       stake: leg.stake,
       observedOdds: observed,
       outcome,
-      matches: matchesOutcome,
+      matches: confirmable
+        ? (candidate) => slipRows(candidate).some(rowIsLeg)
+        : matchesOutcome,
     });
   }
 

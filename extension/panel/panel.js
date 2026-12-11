@@ -1402,6 +1402,9 @@ async function addSmartAccaToBetBoro() {
         market: match.betboro.market,
         outcome: match.betboro.outcome,
         label: match.betboro.label,
+        // Lets the filler tell this fixture's slip row from the other legs'.
+        home: match.home,
+        away: match.away,
       })),
     });
     if (!response || response.error) {
