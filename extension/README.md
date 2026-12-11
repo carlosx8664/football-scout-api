@@ -12,7 +12,8 @@ because `tsconfig.app.json` only includes `src`.
 1. `chrome://extensions` → enable **Developer mode**.
 2. **Load unpacked** → select this `extension/` folder.
 3. Click the extension icon. In the side panel, paste your Pages URL (or press
-   *Use open dashboard tab*) and **Save**. Approve the host-permission prompt for a custom domain.
+   *Use open dashboard tab*) and **Save**. `https://football-scout-api.pages.dev` is built in; any
+   other dashboard URL shows a host-permission prompt on Save, which you must approve.
 4. Sign in to SportyBet and BetBoro in this Chrome profile. The extension reuses those cookies.
 
 The ☀/☾ button beside **Refresh** switches the panel between dark and light. The choice is stored
@@ -133,55 +134,27 @@ listed before the handler in `manifest.json` and in `background.js`'s `inject()`
 
 | Path | Role |
 | --- | --- |
-| `manifest.json` | MV3 manifest; host permissions limited to the two books plus Pages/localhost |
+| `manifest.json` | MV3 manifest; host permissions limited to the two books, `football-scout-api.pages.dev` and localhost |
 | `background.js` | Job state machine, tab orchestration + split-view pairing, badge, panel message router |
 | `content/common.js` | DOM helpers shared by both bookie scripts (ported from `scripts/*-autobet.js`) |
 | `content/sportybet.js` | Deep-link-first fill: dictionary lookup → section scroll → tile click, then verify/type |
 | `content/betboro.js` | Dictionary-driven click path: market tab → market header → outcome tile, then verify/type |
-| `content/bridge.js` | Dashboard ⇄ extension relay (`window.postMessage` + `chrome.runtime`) |
 | `panel/` | Side panel UI: Autobet/Bet Builder tabs, feed and job views, paste/drag/drop slip scanner |
 | `shared/markets.js` | SportyBet market dictionary + alias-aware outcome matcher |
 | `shared/betboro-markets.js` | BetBoro market dictionary (tab → section → tile) |
+| `shared/guards.js` | Sender check for every message and the per-bookmaker HTTPS URL allowlist |
 | `shared/stakes.js` | Stake split/rounding shared by the panel preview and the worker |
 | `shared/feed.js` | `/api/arbs` reader with two quick retries; `/arbs.json` accepted only when recent and non-empty |
 
-## Dashboard trigger (optional)
+## Who can drive the extension
 
-`content/bridge.js` announces itself so the React app can start a job without knowing the
-extension id:
+Only the extension's own pages (the side panel) can start a job. `background.js` and the content
+scripts check every message's sender with `shared/guards.js` and refuse web pages, content scripts
+and other extensions, so no website can open bookmaker tabs or fill a betslip. Every leg URL must be
+HTTPS on its own bookmaker (`sportybet.com` for SportyBet, `betboro.com.gh` for BetBoro) before a
+tab opens, for Autobet, Bet Builder slips and retries alike. The old `content/bridge.js`
+website-to-extension route has been removed.
 
-```js
-// dashboard → extension
-window.postMessage(
-  { source: 'oddtor-dashboard', type: 'AUTOBET_START', requestId: 'abc', arb, totalStake: 100 },
-  window.location.origin,
-);
-
-// extension → dashboard (also fires once on load as AUTOBET_READY)
-window.addEventListener('message', (event) => {
-  if (event.data?.source === 'oddtor-autobet') console.log(event.data);
-});
-```
-
-### Filling a whole slip (Bet Builder)
-
-`AUTOBET_SLIP` takes a list of selections on one bookmaker and types none of the stakes:
-
-```js
-window.postMessage(
-  {
-    source: 'oddtor-dashboard',
-    type: 'AUTOBET_SLIP',
-    requestId: 'abc',
-    legs: [
-      // market/outcome are BetBoro dictionary keys — see shared/betslip-betboro.js
-      { bookmaker: 'BetBoro', url: 'https://betboro.com.gh/...', market: 'Over/Under 2.5 Goals', outcome: 'Over', label: 'Over 2.5' },
-    ],
-  },
-  window.location.origin,
-);
-// reply: { source: 'oddtor-autobet', type: 'AUTOBET_SLIP_RESULT', requestId, result: { ok, filled, total, results[] } }
-```
-
-The first leg clears the BetBoro betslip (the same verified clear Autobet uses); later legs append.
-A missing `stake` means the stake stays empty for the user to fill.
+`AUTOBET_SLIP` (Bet Builder on BetBoro) takes a list of selections on one bookmaker from the panel
+and types none of the stakes. The first leg clears the BetBoro betslip (the same verified clear
+Autobet uses); later legs append. A missing `stake` means the stake stays empty for the user to fill.

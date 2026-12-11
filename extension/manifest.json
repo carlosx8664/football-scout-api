@@ -1,14 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Oddtor",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Scans tipster slip images and fills SportyBet and BetBoro betslips from the Oddtor feed and Bet Builder. Never places a bet.",
   "minimum_chrome_version": "116",
   "permissions": ["tabs", "scripting", "storage", "alarms", "sidePanel"],
   "host_permissions": [
     "https://*.sportybet.com/*",
     "https://*.betboro.com.gh/*",
-    "https://*.pages.dev/*",
+    "https://football-scout-api.pages.dev/*",
     "http://localhost:8788/*",
     "http://127.0.0.1:8788/*",
     "http://localhost:5173/*"
@@ -40,11 +40,6 @@
       "matches": ["https://*.betboro.com.gh/*"],
       "js": ["shared/betboro-markets.js", "content/common.js", "content/betboro.js"],
       "run_at": "document_idle"
-    },
-    {
-      "matches": ["https://*.pages.dev/*", "http://localhost:5173/*"],
-      "js": ["content/bridge.js"],
-      "run_at": "document_start"
     }
   ]
 }

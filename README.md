@@ -385,8 +385,8 @@ deep links, through `POST /api/bet-builder/extract`:
 6. Either book can be chosen, and the two behave differently:
    - **SportyBet** — `POST /api/arbs/share` mints a booking code for the ticked legs (or the whole
      scan), and the share link loads them into the betslip.
-   - **BetBoro** — no booking API exists, so the Builder sends `AUTOBET_SLIP` through the dashboard
-     bridge (`extension/content/bridge.js`) to the **Oddtor** extension: it opens each
+   - **BetBoro** — no booking API exists, so the Builder in the **Oddtor** extension's side panel
+     sends `AUTOBET_SLIP` to the extension's background worker: it opens each
      fixture, clears the betslip once (first leg only) and clicks each outcome, then replies with
      `filled/total`. No stake is typed, and the button shows elapsed time while it runs because the
      extension answers only when the whole job is done.

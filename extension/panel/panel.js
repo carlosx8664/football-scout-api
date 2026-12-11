@@ -8,6 +8,7 @@
 import { allocateStakes, CAMOUFLAGE_MUG_PCT, camouflageStake, DEFAULT_SETTINGS } from '../shared/stakes.js';
 import { fetchFeed } from '../shared/feed.js';
 import { ACCESS_ID_KEY, ACCESS_SECRET_KEY, dashboardFetch } from '../shared/auth.js';
+import { DASHBOARD_ORIGIN, isTrustedSender } from '../shared/guards.js';
 
 const SUPPORTED = new Set(['SportyBet', 'BetBoro']);
 const $ = (id) => document.getElementById(id);
@@ -1463,8 +1464,10 @@ ui.builderFile.addEventListener('change', () => {
 
 // ---------------------------------------------------------------- wiring
 
-chrome.runtime.onMessage.addListener((message) => {
+chrome.runtime.onMessage.addListener((message, sender) => {
   if (message?.type !== 'AUTOBET_JOB' || !message.job) return;
+  // Job updates come only from this extension's worker.
+  if (!isTrustedSender(sender, chrome.runtime.id)) return;
   state.job = message.job;
   renderJob();
   renderArbs();
@@ -1506,11 +1509,10 @@ ui.saveBaseBtn.addEventListener('click', () => {
 ui.useTabBtn.addEventListener('click', async () => {
   const tabs = await chrome.tabs.query({});
   const tab = tabs.find(
-    (entry) =>
-      entry.url && /^https:\/\/[^/]+\.pages\.dev\//.test(entry.url) && entry.id !== undefined,
+    (entry) => entry.url?.startsWith(`${DASHBOARD_ORIGIN}/`) && entry.id !== undefined,
   );
   if (!tab) {
-    say('No Cloudflare Pages dashboard tab is open.');
+    say(`No ${DASHBOARD_ORIGIN} tab is open. Paste the dashboard URL instead.`);
     return;
   }
   ui.apiBaseInput.value = new URL(tab.url).origin;
@@ -1621,4 +1623,16 @@ setInterval(refreshLabels, 30_000);
 
   await refreshFeed();
   schedulePolling();
+  await checkDashboardAccess();
 })();
+
+/**
+ * Only the production dashboard is a built-in host permission. Any other saved dashboard URL needs
+ * a per-origin grant, which Chrome only shows from a click, so point the user at Save.
+ */
+async function checkDashboardAccess() {
+  const base = state.settings.apiBase;
+  if (!base) return;
+  const granted = await chrome.permissions.contains({ origins: [`${base}/*`] }).catch(() => true);
+  if (!granted) say('Open Settings and click Save to allow access to your dashboard.');
+}

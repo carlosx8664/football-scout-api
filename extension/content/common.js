@@ -669,8 +669,10 @@
 
   /** Wraps a bookmaker handler in the `AUTOBET_FILL` message contract. */
   function listen(bookmaker, run) {
-    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (message?.type !== 'AUTOBET_FILL') return undefined;
+      // Fill commands come only from this extension's worker, never from another tab's script.
+      if (sender?.id !== chrome.runtime.id || sender.tab) return undefined;
       if (message.leg?.bookmaker && message.leg.bookmaker !== bookmaker) {
         sendResponse({ status: 'failed', message: `Not a ${bookmaker} leg.` });
         return undefined;

@@ -390,7 +390,7 @@ a fine-grained PAT.
 
 - **Behaviour change.** The Bet Builder card is gone from the home page's right rail; the scanner now lives only in the Oddtor extension's side panel. `RightSidebar` ends at Top Picks, and the card's wrapper (`.bet-builder-container`) went with it.
 - **Files created/modified.** Deleted: `src/components/BetBuilder.tsx`, `src/components/BetBuilder.css`, `src/lib/betBuilder.ts`. Modified: `src/components/RightSidebar.tsx` (import + section removed), `src/components/RightSidebar.css`, `README.md`, `ARCHITECTURE.md`.
-- **How it connects.** Nothing server-side changes: `/api/bet-builder/extract` and `/api/bet-builder/share` stay, and the extension is now their only caller. `src/types.ts` keeps the response interfaces as the endpoint contract, and no dashboard module imports either the component or its client, so `tsc -b` has no orphaned module to resolve. The extension's `AUTOBET_SLIP` bridge message stays valid but the dashboard no longer triggers it.
+- **How it connects.** Nothing server-side changes: `/api/bet-builder/extract` and `/api/bet-builder/share` stay, and the extension is now their only caller. `src/types.ts` keeps the response interfaces as the endpoint contract, and no dashboard module imports either the component or its client, so `tsc -b` has no orphaned module to resolve. The extension's `AUTOBET_SLIP` message is now accepted only from the extension's own side panel; the website bridge (`extension/content/bridge.js`) was removed.
 
 ## 23. SmartACCA in the Extension
 

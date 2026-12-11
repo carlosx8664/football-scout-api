@@ -9,6 +9,7 @@
  */
 import { allocateStakes, DEFAULT_SETTINGS } from './shared/stakes.js';
 import { fetchFeed } from './shared/feed.js';
+import { isBookmakerUrl, isTrustedSender } from './shared/guards.js';
 
 const JOB_KEY = 'job';
 const TABS_KEY = 'autobetTabs';
@@ -94,7 +95,8 @@ async function startJob(input) {
 
   const settingsNow = await settings();
   const legs = arb.legs
-    .filter((leg) => SUPPORTED[leg?.bookmaker] && /^https?:\/\//i.test(String(leg?.url ?? '')))
+    // Each leg may only open an HTTPS page on its own bookmaker.
+    .filter((leg) => SUPPORTED[leg?.bookmaker] && isBookmakerUrl(leg.bookmaker, leg.url))
     .map((leg, index) => ({
       id: `${index}-${SUPPORTED[leg.bookmaker]}`,
       bookmaker: leg.bookmaker,
@@ -116,7 +118,7 @@ async function startJob(input) {
 
   if (legs.length < 2) {
     throw new Error(
-      `Only ${legs.length} leg(s) can be filled automatically — both books must be SportyBet or BetBoro with a link.`,
+      `Only ${legs.length} leg(s) can be filled automatically — both books must be SportyBet or BetBoro with an HTTPS link on that bookmaker.`,
     );
   }
 
@@ -351,6 +353,10 @@ async function finish(job, status, message) {
  * When a target window is known the tab is moved into it, which is what makes pairing possible.
  */
 async function openTab(leg, windowId) {
+  // Last line of defence for every path that opens a tab (start, retry, slip fill).
+  if (!isBookmakerUrl(leg?.bookmaker, leg?.url)) {
+    throw new Error(`Refusing to open a link that is not an HTTPS ${leg?.bookmaker ?? 'bookmaker'} page.`);
+  }
   const host = new URL(leg.url).host;
   const stored = await chrome.storage.local.get(TABS_KEY);
   const tabs = { ...(stored?.[TABS_KEY] ?? {}) };
@@ -493,13 +499,17 @@ async function fillSlip(input) {
       results.push({ label, status: 'failed', message: `${bookmaker} is not supported.` });
       continue;
     }
-    if (!/^https?:\/\//i.test(String(leg?.url ?? ''))) {
-      results.push({ label, status: 'failed', message: 'No fixture link for this selection.' });
+    if (!isBookmakerUrl(bookmaker, leg?.url)) {
+      results.push({
+        label,
+        status: 'failed',
+        message: `No HTTPS ${bookmaker} fixture link for this selection.`,
+      });
       continue;
     }
 
     try {
-      const tab = await openTab({ url: leg.url });
+      const tab = await openTab({ bookmaker, url: leg.url });
       await waitForTab(tab.id, new URL(leg.url).host);
       const response = await sendSlipFill(tab.id, { ...leg, bookmaker }, { clearSlip: index === 0 });
       results.push({
@@ -540,6 +550,12 @@ async function retryFailed(input) {
 
   const pending = job.legs.filter((leg) => leg.status !== 'filled');
   if (!pending.length) throw new Error('Every leg is already filled.');
+  const offDomain = pending.filter((leg) => !isBookmakerUrl(leg.bookmaker, leg.url));
+  if (offDomain.length) {
+    throw new Error(
+      `Cannot retry: ${offDomain.map((leg) => leg.bookmaker).join(', ')} has no HTTPS link on its own bookmaker.`,
+    );
+  }
 
   // Retry keeps the stakes the job already carries; only a missing one is recomputed.
   const provided = job.legs.map((leg) => Number(leg.stake) || 0);
@@ -598,7 +614,19 @@ async function clearJob() {
 
 // ---------------------------------------------------------------- messages
 
+/**
+ * Only this extension's own pages (the side panel) may drive the worker. Content scripts, web
+ * pages and other extensions are refused before any handler runs.
+ */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!isTrustedSender(sender, chrome.runtime.id)) {
+    console.warn(
+      `[autobet] rejected ${String(message?.type ?? '(no type)')} from untrusted sender`,
+      sender?.tab ? `tab ${sender.tab.id}` : sender?.id ?? '(unknown)',
+    );
+    sendResponse({ ok: false, error: 'Untrusted sender' });
+    return false;
+  }
   handle(message)
     .then((result) => sendResponse(result))
     .catch((error) => sendResponse({ ok: false, error: String(error?.message || error) }));
@@ -643,7 +671,10 @@ async function handle(message) {
 
 // The panel asks for the job on open; a stale "running" record means the worker died mid-job.
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'autobet-panel') return;
+  if (port.name !== 'autobet-panel' || !isTrustedSender(port.sender, chrome.runtime.id)) {
+    port.disconnect();
+    return;
+  }
   readJob()
     .then(async (job) => {
       if (job?.status === 'running' && !running) {
