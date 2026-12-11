@@ -251,7 +251,7 @@ function oddsScoreFor(leg, match) {
   return Math.max(0, 1 - (closest - ODDS_TOLERANCE) / ODDS_DECAY);
 }
 
-function buildLinks(match) {
+export function buildLinks(match) {
   const eventId = match?.sr_id ?? null;
   // League + team names let `directUrl` build the full slug path (tier 1).
   const context = {

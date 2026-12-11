@@ -356,6 +356,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 }
 .smart-acca-pick + .smart-acca-pick { margin-top: 6px; }
 .smart-acca-note { font-size: 11px; line-height: 1.35; }
+.smart-acca-record { margin-top: 2px; }
 .smart-acca-confidence {
   display: flex;
   align-items: center;

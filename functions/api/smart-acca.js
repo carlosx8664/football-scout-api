@@ -1,4 +1,6 @@
+import { toBetBoroSelections } from "../../shared/betslip-betboro.js";
 import {
+  buildLinks,
   matchBetslipLegs,
   selectionSide,
   teamSimilarity,
@@ -806,6 +808,25 @@ async function fetchTips(day) {
 /** How far ahead fixtures from the odds feed are considered. */
 const WINDOW_HOURS = 24;
 
+function betboroLeg(leg) {
+  const entry = {
+    leg: { home: leg.home, away: leg.away, market: leg.market, selection: leg.selection },
+    match: leg.feedMatch,
+    links: buildLinks(leg.feedMatch),
+  };
+  const mapped = toBetBoroSelections([entry]).legs[0];
+  // Without BetBoro's own ids the link helper falls back to a web search, which cannot be filled.
+  let host = "";
+  try {
+    host = new URL(mapped?.url ?? "").hostname;
+  } catch {
+    host = "";
+  }
+  return mapped && (host === "betboro.com.gh" || host.endsWith(".betboro.com.gh"))
+    ? { url: mapped.url, market: mapped.market, outcome: mapped.outcome, label: `${leg.home}: ${leg.selection}` }
+    : null;
+}
+
 const FAVOURITE_LEGS = {
   home: { result: "Home Win", double: "Home or Draw" },
   away: { result: "Away Win", double: "Draw or Away" },
@@ -1068,6 +1089,9 @@ export async function onRequestPost({ request, env }) {
       shortlistCount: shortlisted.length,
       usedCount: used.size,
       matches: legs.map((leg) => ({
+        // What the extension clicks on BetBoro's fixture page (no booking API there), or null
+        // when BetBoro has no link or market for this leg.
+        betboro: betboroLeg(leg),
         home: leg.home,
         away: leg.away,
         league: leg.league,

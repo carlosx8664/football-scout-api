@@ -84,6 +84,9 @@ function fixture(id, home, away, [h, d, a], kickoffOffsetHours, leagueId = 39) {
   return {
     fixture: { id, date: new Date(NOW + kickoffOffsetHours * HOUR).toISOString() },
     sr_id: `sr:match:${id}`,
+    // Aston Villa (7) has no BetBoro listing, so its leg cannot be filled there.
+    book_ids:
+      id === 7 ? null : { betboro: { regionId: "45", competitionId: "228", betBoroId: String(9000 + id) } },
     league: { id: leagueId, name: "Premier League" },
     teams: { home: { name: home }, away: { name: away } },
     odds: [
@@ -313,6 +316,21 @@ describe("SmartACCA endpoint", () => {
     assert.equal(body.tipsError, null);
     const sent = groqPayloads[0].find((c) => c.home === "Arsenal" && c.market === "1X2");
     assert.deepEqual(sent.sportyTraderTips, ["1X2: Home Win (71%)"]);
+  });
+
+  it("gives each leg the BetBoro fixture link and outcome to click, when BetBoro lists it", async () => {
+    const { body } = await refresh();
+    const byTeam = Object.fromEntries(body.matches.map((m) => [m.home, m.betboro]));
+    assert.deepEqual(byTeam.Arsenal, {
+      url: "https://betboro.com.gh/pre-sports/1/region/45/competition/228/fixture/9001",
+      market: "Match Result",
+      outcome: "Home",
+      label: "Arsenal: Home Win",
+    });
+    assert.equal(byTeam["Crystal Palace"].market, "Double Chance");
+    assert.equal(byTeam["Crystal Palace"].outcome, "Home or Draw");
+    assert.equal(byTeam.Burnley.outcome, "Away");
+    assert.equal(byTeam["Aston Villa"], null);
   });
 
   it("writes nothing to KV while building a slip", async () => {
