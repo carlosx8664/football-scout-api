@@ -165,11 +165,15 @@
           <span>Combined odds <strong id="smartAccaOdds">—</strong></span>
           <span>Potential win (incl. stake) <strong id="smartAccaWin">—</strong></span>
         </div>
+        <label class="field smart-acca-betboro-odds">
+          <span>BetBoro combined odds (for the log)</span>
+          <input id="smartAccaBetboroOdds" type="number" min="1.01" step="0.01" placeholder="—" />
+        </label>
         <div class="row bb-actions">
           <button id="smartAccaAddBtn" type="button" disabled>Add to SportyBet</button>
           <button id="smartAccaBetboroBtn" class="ghost" type="button" disabled>Add to BetBoro</button>
         </div>
-        <p class="hint">Add to SportyBet opens the slip; Add to BetBoro fills its slip in new tabs. Both log the bet, and you place it yourself. Win chances come from bookmaker prices with the margin removed: not a guarantee.</p>
+        <p class="hint">Add to SportyBet opens the slip and logs it. Add to BetBoro only logs it, at the odds above: fill BetBoro’s slip yourself. You place both bets. Win chances come from bookmaker prices with the margin removed: not a guarantee.</p>
         <p id="smartAccaRecord" class="hint smart-acca-record" hidden></p>
       </section>
     </div>

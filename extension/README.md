@@ -66,11 +66,10 @@ a leg, with a one-line reason; if Groq is down, the slip is built from prices al
 tips are an extra source and a second opinion, not required. Each pick shows a red→green bar with
 its win chance, its fair odds, Groq's reason, and the status line shows the chance all legs win.
 
-**Add to SportyBet** opens a SportyBet share slip; **Add to BetBoro** opens each leg's BetBoro
-fixture page and clicks the selection into BetBoro's slip (BetBoro has no booking API). The BetBoro
-button is only enabled when BetBoro lists every leg, and the acca is logged only after every leg
-went in, at the odds BetBoro's slip shows. Either way you enter the stake and place the bet
-yourself. Each logged slip is also saved for the track record line under the card: wins against
+**Add to SportyBet** opens a SportyBet share slip and logs it. **Add to BetBoro** only logs the
+acca, at the combined odds typed in the *BetBoro combined odds* box (pre-filled with SmartACCA's);
+BetBoro's slip is filled by hand, because its Double Chance card cannot be found reliably. Either
+way you enter the stake and place the bet yourself. Each logged slip is also saved for the track record line under the card: wins against
 what the prices expected, and the net result, over the last 30 days in the selected mode.
 
 The 🔃 button pulls a fresh batch. The **Slip** selector sizes it as a double, treble or 4-fold.

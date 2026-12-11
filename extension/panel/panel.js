@@ -7,7 +7,6 @@
  */
 import { allocateStakes, CAMOUFLAGE_MUG_PCT, camouflageStake, DEFAULT_SETTINGS } from '../shared/stakes.js';
 import { fetchFeed } from '../shared/feed.js';
-import { MAX_SLIP_PRICE_DRIFT, slipPriceProblems } from '../shared/slip-check.js';
 import { ACCESS_ID_KEY, ACCESS_SECRET_KEY, dashboardFetch } from '../shared/auth.js';
 import { DASHBOARD_ORIGIN, isTrustedSender } from '../shared/guards.js';
 
@@ -35,6 +34,7 @@ const ui = {
   smartAccaWin: $('smartAccaWin'),
   smartAccaAddBtn: $('smartAccaAddBtn'),
   smartAccaBetboroBtn: $('smartAccaBetboroBtn'),
+  smartAccaBetboroOdds: $('smartAccaBetboroOdds'),
   smartAccaRecord: $('smartAccaRecord'),
   builderProgress: $('builderProgress'),
   setup: $('setup'),
@@ -1067,8 +1067,7 @@ function renderSmartAcca() {
   const ready = matches.length === legs && !state.smartAccaLogged;
   ui.smartAccaAddBtn.disabled =
     state.smartAccaBusy || !ready || matches.some((match) => !match.booking);
-  ui.smartAccaBetboroBtn.disabled =
-    state.smartAccaBusy || !ready || matches.some((match) => !match.betboro);
+  ui.smartAccaBetboroBtn.disabled = state.smartAccaBusy || !ready;
   ui.smartAccaRefreshBtn.disabled = state.smartAccaBusy;
   updateSmartAccaTotals();
 }
@@ -1199,6 +1198,8 @@ async function refreshSmartAcca() {
       throw new Error(payload?.error || `SmartACCA failed with HTTP ${response.status}.`);
     }
     state.smartAcca = payload;
+    // BetBoro is filled by hand: start its odds box at SmartACCA's price for the user to correct.
+    ui.smartAccaBetboroOdds.value = smartAccaCombinedOdds().toFixed(2);
     state.smartAccaExhausted = false;
     renderSmartAcca();
     const mapped = payload.matches.filter((match) => match.booking).length;
@@ -1299,11 +1300,13 @@ async function loadSmartAccaRecord() {
  * Logs the current slip as a `muggy` active bet on the given book. The pre-created hedge leg is a
  * zero-stake placeholder so the DB row keeps its two-leg shape; only the slip stake is debited.
  */
-async function logSmartAccaBatch(bookie, legOdds = null) {
+async function logSmartAccaBatch(bookie, legOdds = null, combinedOverride = null) {
   const matches = state.smartAcca?.matches ?? [];
   // BetBoro prices differ from SportyBet's, so its log uses the odds read off BetBoro's slip.
   const oddsOf = (match, index) => Number(legOdds?.[index]) > 1 ? Number(legOdds[index]) : Number(match.odds);
-  const combinedOdds = Number(matches.reduce((product, match, index) => product * oddsOf(match, index), 1).toFixed(2));
+  const combinedOdds = Number(combinedOverride) > 1
+    ? Number(Number(combinedOverride).toFixed(2))
+    : Number(matches.reduce((product, match, index) => product * oddsOf(match, index), 1).toFixed(2));
   const stake = Number(ui.smartAccaStake.value);
   if (matches.length !== smartAccaLegCount() || !Number.isFinite(stake) || stake <= 0) {
     throw new Error('Enter a stake greater than GHS 0 to log this slip.');
@@ -1380,74 +1383,24 @@ async function addSmartAccaToSportyBet() {
 }
 
 /**
- * Fills BetBoro's slip leg by leg (it has no booking API), then logs the acca at the odds BetBoro
- * actually shows. Nothing is logged unless every leg went in, and the bet is still placed by hand.
+ * Logs the acca on BetBoro without filling anything: BetBoro's slip is placed by hand, so the log
+ * uses the combined odds the user reads off BetBoro (pre-filled with SmartACCA's).
  */
 async function addSmartAccaToBetBoro() {
-  const matches = state.smartAcca?.matches ?? [];
-  if (state.smartAccaBusy || matches.length !== smartAccaLegCount()) return;
-  if (matches.some((match) => !match.betboro)) {
-    smartAccaSay('BetBoro has no link or market for every leg of this slip. Refresh for another batch.', 'warn');
+  if (state.smartAccaBusy) return;
+  const odds = Number(ui.smartAccaBetboroOdds.value);
+  if (!Number.isFinite(odds) || odds <= 1) {
+    smartAccaSay('Enter the combined odds BetBoro shows for this slip (above 1.00).', 'warn');
     return;
   }
   state.smartAccaBusy = true;
   renderSmartAcca();
-  smartAccaSay(`Filling ${matches.length} legs on BetBoro… keep the new tabs open.`);
+  smartAccaSay('Logging the acca on BetBoro…');
   try {
-    const response = await chrome.runtime.sendMessage({
-      type: 'AUTOBET_SLIP',
-      legs: matches.map((match) => ({
-        bookmaker: 'BetBoro',
-        url: match.betboro.url,
-        market: match.betboro.market,
-        outcome: match.betboro.outcome,
-        label: match.betboro.label,
-        // Lets the filler tell this fixture's slip row from the other legs'.
-        home: match.home,
-        away: match.away,
-      })),
-    });
-    if (!response || response.error) {
-      throw new Error(response?.error || 'Could not fill the BetBoro slip.');
-    }
-
-    const results = Array.isArray(response.results) ? response.results : [];
-    const failed = results.filter((entry) => entry.status !== 'filled');
-    if (failed.length || results.length !== matches.length) {
-      smartAccaSay(
-        `Added ${response.filled ?? 0}/${matches.length} to BetBoro, so nothing was logged. ` +
-          failed
-            .slice(0, 2)
-            .map((entry) => `${entry.label}: ${entry.message || entry.status}`)
-            .join(' | '),
-        'warn',
-      );
-      return;
-    }
-
-    // A price far from SmartACCA's means the click most likely hit the wrong market.
-    const problems = slipPriceProblems(matches, results);
-    if (problems.length) {
-      smartAccaSay(
-        'Nothing was logged: BetBoro\'s price for ' +
-          problems
-            .map((problem) =>
-              problem.observed
-                ? `${problem.label} is ${problem.observed.toFixed(2)}, not about ${problem.expected.toFixed(2)}`
-                : `${problem.label} could not be read`,
-            )
-            .join('; ') +
-          ` (more than ${Math.round(MAX_SLIP_PRICE_DRIFT * 100)}% apart usually means the wrong market). ` +
-          'Clear the BetBoro slip before placing anything.',
-        'bad',
-      );
-      return;
-    }
-
-    const logged = await logSmartAccaBatch('BetBoro', results.map((entry) => entry.observedOdds));
+    const logged = await logSmartAccaBatch('BetBoro', null, odds);
     smartAccaSay(
-      `Filled all ${matches.length} legs on BetBoro at combined odds ${logged.combinedOdds.toFixed(2)} and ` +
-        `logged GHS ${logged.totalStake.toFixed(2)} (${logged.mode}). Enter the stake on BetBoro and place it yourself.` +
+      `Logged GHS ${logged.totalStake.toFixed(2)} at odds ${logged.combinedOdds.toFixed(2)} as a ${logged.mode} ` +
+        'Muggy Bet on BetBoro. Add the same legs to BetBoro’s slip and place it yourself.' +
         (logged.tracked ? '' : ' (Track record not saved.)'),
       'good',
     );

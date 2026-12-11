@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Oddtor",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Scans tipster slip images and fills SportyBet and BetBoro betslips from the Oddtor feed and Bet Builder. Never places a bet.",
   "minimum_chrome_version": "116",
   "permissions": ["tabs", "scripting", "storage", "alarms", "sidePanel"],
