@@ -7,6 +7,7 @@
  */
 import { allocateStakes, CAMOUFLAGE_MUG_PCT, camouflageStake, DEFAULT_SETTINGS } from '../shared/stakes.js';
 import { fetchFeed } from '../shared/feed.js';
+import { MAX_SLIP_PRICE_DRIFT, slipPriceProblems } from '../shared/slip-check.js';
 import { ACCESS_ID_KEY, ACCESS_SECRET_KEY, dashboardFetch } from '../shared/auth.js';
 import { DASHBOARD_ORIGIN, isTrustedSender } from '../shared/guards.js';
 
@@ -1417,6 +1418,25 @@ async function addSmartAccaToBetBoro() {
             .map((entry) => `${entry.label}: ${entry.message || entry.status}`)
             .join(' | '),
         'warn',
+      );
+      return;
+    }
+
+    // A price far from SmartACCA's means the click most likely hit the wrong market.
+    const problems = slipPriceProblems(matches, results);
+    if (problems.length) {
+      smartAccaSay(
+        'Nothing was logged: BetBoro\'s price for ' +
+          problems
+            .map((problem) =>
+              problem.observed
+                ? `${problem.label} is ${problem.observed.toFixed(2)}, not about ${problem.expected.toFixed(2)}`
+                : `${problem.label} could not be read`,
+            )
+            .join('; ') +
+          ` (more than ${Math.round(MAX_SLIP_PRICE_DRIFT * 100)}% apart usually means the wrong market). ` +
+          'Clear the BetBoro slip before placing anything.',
+        'bad',
       );
       return;
     }

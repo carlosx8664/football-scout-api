@@ -89,34 +89,64 @@
     return cardTiles(scope).filter((tile) => !wanted || wanted.test(A.textOf(tile)));
   }
 
+  /** Every market header the dictionary knows, as patterns ("{line}" matches any number). */
+  const SECTION_PATTERNS = (() => {
+    const names = new Set();
+    for (const entry of Object.values(M.BETBORO_MARKETS ?? {})) {
+      if (entry?.section) names.add(entry.section);
+      for (const leg of Object.values(entry?.legs ?? {})) if (leg?.section) names.add(leg.section);
+    }
+    return [...names].map((name) => ({
+      name,
+      pattern: new RegExp(
+        `^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\{line\\}', '\\d+(?:\\.\\d+)?')}$`,
+        'i',
+      ),
+    }));
+  })();
+
+  /** True when `scope` also holds a different market's header, i.e. the walk-up left the card. */
+  function holdsOtherMarket(scope, spec) {
+    const others = SECTION_PATTERNS.filter(({ pattern }) => !pattern.test(spec.section)).map(
+      ({ pattern }) => pattern,
+    );
+    return others.length > 0 && findLabels(others, { max: 60, scope }).length > 0;
+  }
+
   /**
    * Clicks the outcome tile inside the dictionary's market card.
    *
    * The header anchors the search: walk up from it until the ancestor holds the market's tiles.
-   * The dictionary outcome's position picks the column (Yes = first, No = second), so padded or
-   * abbreviated labels ("No " / "0") no longer stop the click; an exact label match still wins
-   * when one exists.
+   * The walk stops before the ancestor takes in another market's header: past that point the
+   * first tiles found belong to a different card (a "Double Chance" leg once clicked the Match
+   * Result tile above it). Every header that matches is tried, so a same-named tab button cannot
+   * stand in for the card's own header. The dictionary outcome's position picks the column
+   * (Yes = first, No = second); an exact label match still wins when one exists.
    */
   function selectOutcome(spec) {
-    const [header] = findLabels([exact(spec.section)], { max: 60 });
+    let headers = findLabels([exact(spec.section)], { max: 60 });
     // Unverified sections only accept the exact header; a loose match could pick the wrong card.
-    const [fallback] =
-      !header && spec.verified ? findLabels([new RegExp(spec.section, 'i')], { max: 60 }) : [];
+    if (!headers.length && spec.verified) {
+      headers = findLabels([new RegExp(spec.section, 'i')], { max: 60 });
+    }
 
-    let scope = header ?? fallback ?? null;
-    for (let depth = 0; depth < 6 && scope; depth += 1) {
-      const tiles = rowTiles(scope, spec);
-      if (tiles.length) {
-        const labelled = tiles.find((tile) => namesOutcome(tile, spec));
-        const index = tileIndexFor(spec.outcome);
-        const tile = labelled ?? (index == null ? null : tiles[index]) ?? null;
-        if (!tile) return null;
+    for (const header of headers) {
+      let scope = header;
+      for (let depth = 0; depth < 6 && scope; depth += 1) {
+        if (depth > 0 && holdsOtherMarket(scope, spec)) break;
+        const tiles = rowTiles(scope, spec);
+        if (tiles.length) {
+          const labelled = tiles.find((tile) => namesOutcome(tile, spec));
+          const index = tileIndexFor(spec.outcome);
+          const tile = labelled ?? (index == null ? null : tiles[index]) ?? null;
+          if (!tile) break;
 
-        const odds = A.parseOdds(A.textOf(tile));
-        A.deepClick(tile);
-        return { tile, odds };
+          const odds = A.parseOdds(A.textOf(tile));
+          A.deepClick(tile);
+          return { tile, odds };
+        }
+        scope = scope.parentElement;
       }
-      scope = scope.parentElement;
     }
 
     return null;
