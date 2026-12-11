@@ -1006,12 +1006,24 @@ function confidenceBar(probability) {
   const raw = Number(probability);
   // Groq answers on a 0-1 scale sometimes (0.9 = 90%), so widen fractions before drawing the bar.
   const pct = Math.max(0, Math.min(100, Number.isFinite(raw) ? (raw > 0 && raw <= 1 ? raw * 100 : raw) : 0));
-  return node('div', { class: 'smart-acca-confidence', title: 'Groq win-chance estimate' }, [
+  return node('div', { class: 'smart-acca-confidence', title: 'Win chance from bookmaker prices, margin removed' }, [
     node('div', { class: 'confidence-track' }, [
       node('span', { class: 'confidence-knob', style: `left: ${pct}%` }),
     ]),
     node('span', { class: 'confidence-value', text: `${pct.toFixed(0)}%` }),
   ]);
+}
+
+/** Fair odds, how many books the chance comes from, and Groq's check, under each leg. */
+function smartAccaLegNote(match) {
+  const parts = [];
+  if (Number.isFinite(Number(match.fairOdds))) {
+    const books = Number(match.books);
+    parts.push(`Fair odds ${Number(match.fairOdds).toFixed(2)}${books > 1 ? ` (${books} books)` : ' (SportyBet only)'}`);
+  }
+  if (match.reason) parts.push(`Groq: ${match.reason}`);
+  if (match.sourceTip) parts.push('SportyTrader tips this too');
+  return parts.length ? node('div', { class: 'smart-acca-note muted', text: parts.join(' · ') }) : null;
 }
 
 function renderSmartAcca() {
@@ -1029,7 +1041,8 @@ function renderSmartAcca() {
           text: `${match.league || 'Football'} · ${match.market || '1X2'} · ${match.selection} · ${match.kickoff || ''}`,
         }),
         confidenceBar(match.probability),
-      ]),
+        smartAccaLegNote(match),
+      ].filter(Boolean)),
     ),
   );
   if (state.smartAccaExhausted) {
@@ -1160,7 +1173,7 @@ async function refreshSmartAcca() {
   state.smartAccaLogged = false;
   const legs = smartAccaLegCount();
   renderSmartAcca();
-  smartAccaSay(`Scraping today’s predictions and asking Groq for the best ${smartAccaSlipName(legs)}…`);
+  smartAccaSay(`Pricing the next 24 hours of fixtures and asking Groq to check the best ${smartAccaSlipName(legs)}…`);
   try {
     const response = await apiFetch(`/api/smart-acca`, {
       method: 'POST',
@@ -1185,9 +1198,14 @@ async function refreshSmartAcca() {
     state.smartAccaExhausted = false;
     renderSmartAcca();
     const mapped = payload.matches.filter((match) => match.booking).length;
+    const chance = Number(payload.accaProbability);
     smartAccaSay(
-      `${payload.matches.length}-leg ${smartAccaSlipName(payload.matches.length)} · analyzed ${payload.analyzedCount} of ${payload.scrapedCount} predictions today · ${mapped}/${payload.matches.length} matched to SportyBet.`,
-      mapped === payload.matches.length ? 'good' : 'warn',
+      `${payload.matches.length}-leg ${smartAccaSlipName(payload.matches.length)} · ` +
+        (Number.isFinite(chance) ? `${chance.toFixed(0)}% chance all legs win · ` : '') +
+        `best of ${payload.analyzedCount} strong legs · ` +
+        (payload.reviewed ? 'checked by Groq' : 'Groq unavailable, prices only') +
+        ` · ${mapped}/${payload.matches.length} matched to SportyBet.`,
+      mapped === payload.matches.length && payload.reviewed ? 'good' : 'warn',
     );
   } catch (error) {
     const message = String(error?.message || error);

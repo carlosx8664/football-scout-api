@@ -4,6 +4,17 @@ import {
   teamSimilarity,
   toSportyBetSelections,
 } from "../../shared/betslip-match.js";
+import {
+  MIN_LEG_ODDS,
+  MIN_LEG_PROBABILITY,
+  accaProbability,
+  buildAcca,
+  consensus1x2,
+  fairProbability,
+  isEligible,
+  priceEdge,
+  shortlist,
+} from "../../shared/smart-acca-score.js";
 
 const SPORTYTRADER_URL = "https://www.sportytrader.com/en/betting-tips/football/today/";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -12,35 +23,36 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"];
 
 /**
- * Groq validates JSON before returning it, so a model that writes prose, a 0-1 fraction, or gets
- * cut off at max_tokens comes back as `400 json_validate_failed` instead of a body we can repair.
+ * Groq validates JSON before returning it, so a model that writes prose or gets cut off at
+ * max_tokens comes back as `400 json_validate_failed` instead of a body we can repair.
  * Constrained decoding removes that whole class of error; json_object stays as the fallback for
  * any model that does not accept a schema.
  */
-const PICK_SCHEMA = {
+const REVIEW_SCHEMA = {
   type: "object",
   properties: {
-    picks: {
+    reviews: {
       type: "array",
       items: {
         type: "object",
         properties: {
-          index: { type: "integer" },
-          probability: { type: "integer" },
+          id: { type: "string" },
+          keep: { type: "boolean" },
+          reason: { type: "string" },
         },
-        required: ["index", "probability"],
+        required: ["id", "keep", "reason"],
         additionalProperties: false,
       },
     },
   },
-  required: ["picks"],
+  required: ["reviews"],
   additionalProperties: false,
 };
 
 const GROQ_RESPONSE_FORMATS = [
   {
     type: "json_schema",
-    json_schema: { name: "smart_acca_picks", strict: true, schema: PICK_SCHEMA },
+    json_schema: { name: "smart_acca_review", strict: true, schema: REVIEW_SCHEMA },
   },
   { type: "json_object" },
   // Last resort: no format at all, so nothing is pre-validated by Groq. The reply may carry
@@ -419,13 +431,13 @@ const USED_PREFIX = "smart-acca-used-";
 
 /* ---------------------------------------------------------------- SportyBet prices
  *
- * `book_odds` in the match feed is 1X2 only, so goals/corners/bookings/BTTS/double-chance tips
- * had no price. SportyBet's event endpoint lists every market this panel can book, so only the
- * fixtures with a non-1X2 tip are fetched, and only the bookable outcomes are cached.
+ * `book_odds` in the match feed is 1X2 only, so goals/corners/bookings/BTTS/double-chance legs
+ * need SportyBet's own event book. It is fetched live and not cached in KV: on the free plan every
+ * cache write counts against the 1,000 writes a day the arb feed also needs.
  */
 const SPORTYBET_EVENT_URL = "https://www.sportybet.com/api/gh/factsCenter/event";
-const EVENT_CACHE_PREFIX = "sb-event-odds-v1-";
-const EVENT_CACHE_TTL = 300;
+/** Keeps one refresh inside the free plan's 50 outbound requests, with room for Groq and tables. */
+const MAX_EVENT_FETCHES = 20;
 const EVENT_HEADERS = {
   Accept: "*/*",
   "Accept-Language": "en",
@@ -459,32 +471,12 @@ function indexEventOdds(body) {
   return prices;
 }
 
-async function loadEventOdds(env, eventIds) {
-  const kv = env?.[KV_BINDING];
+async function loadEventOdds(eventIds) {
   const prices = new Map();
-  const pending = [];
-
-  for (const eventId of eventIds) {
-    const cacheKey = `${EVENT_CACHE_PREFIX}${eventId}`;
-    if (kv) {
-      try {
-        const cached = await kv.get(cacheKey);
-        if (cached) {
-          prices.set(eventId, JSON.parse(cached));
-          continue;
-        }
-      } catch {
-        // Fall through to the network.
-      }
-    }
-    pending.push(eventId);
-  }
-
-  const CONCURRENCY = 4;
-  for (let index = 0; index < pending.length; index += CONCURRENCY) {
-    const batch = pending.slice(index, index + CONCURRENCY);
+  const CONCURRENCY = 6;
+  for (let index = 0; index < eventIds.length; index += CONCURRENCY) {
     await Promise.all(
-      batch.map(async (eventId) => {
+      eventIds.slice(index, index + CONCURRENCY).map(async (eventId) => {
         try {
           const response = await fetch(
             `${SPORTYBET_EVENT_URL}?eventId=${encodeURIComponent(eventId)}&productId=3`,
@@ -493,24 +485,13 @@ async function loadEventOdds(env, eventIds) {
           if (!response.ok) return;
           const body = await response.json().catch(() => null);
           const indexed = indexEventOdds(body);
-          if (Object.keys(indexed).length === 0) return;
-          prices.set(eventId, indexed);
-          if (kv) {
-            try {
-              await kv.put(`${EVENT_CACHE_PREFIX}${eventId}`, JSON.stringify(indexed), {
-                expirationTtl: EVENT_CACHE_TTL,
-              });
-            } catch {
-              // A cache miss next time only costs one request.
-            }
-          }
+          if (Object.keys(indexed).length > 0) prices.set(eventId, indexed);
         } catch {
           // An unpriced candidate is dropped later; the rest of the batch still prices.
         }
       }),
     );
   }
-
   return prices;
 }
 
@@ -663,199 +644,172 @@ async function addUsed(kv, day, keys) {
 }
 
 const pickKey = (match) => `${match.home}|${match.away}|${match.market ?? "1X2"}`;
+/** Used and excluded keys are `home|away|market`; any market on that fixture counts as used. */
+const fixtureOfKey = (key) => key.split("|").slice(0, 2).join("|");
 
-async function rankWithGroq(matches, apiKey, preferredModel, legCount) {
-  const slipName = legCount === 2 ? "double" : legCount === 3 ? "treble" : `${legCount}-fold`;
+/**
+ * One JSON answer from Groq, trying each model and response format in turn.
+ *
+ * Independent failure modes, each worth a retry rather than a dead refresh:
+ *   - a retired model id (404/400 model_not_found);
+ *   - json_validate_failed, which on gpt-oss almost always means an EMPTY completion: the model
+ *     looped in reasoning and spent the whole completion budget (temperature below 0.5 is the
+ *     documented trigger), so Groq validated "" and answered 400;
+ *   - a 200 whose content is empty or unparseable for the same reason.
+ */
+async function callGroqJson(messages, apiKey, preferredModel) {
+  const models = [...new Set([preferredModel, ...GROQ_MODELS].filter(Boolean))];
+  let lastError = "";
+  let lastStatus = 0;
+
+  for (const model of models) {
+    for (const responseFormat of GROQ_RESPONSE_FORMATS) {
+      const body = {
+        model,
+        // gpt-oss recommends 0.5-0.7; lower values repeat or go incoherent until the budget runs out.
+        temperature: 0.6,
+        top_p: 0.95,
+        max_completion_tokens: 4096,
+        messages,
+      };
+      if (responseFormat) body.response_format = responseFormat;
+      // Only the gpt-oss models accept reasoning_effort, and "low" leaves the budget for JSON.
+      if (/gpt-oss/i.test(model)) body.reasoning_effort = "low";
+
+      const response = await fetch(GROQ_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(40_000),
+      });
+
+      if (!response.ok) {
+        lastStatus = response.status;
+        const detail = await response.text().catch(() => "");
+        lastError = detail.slice(0, 300);
+        // 401/403/429 mean the key or the quota, not the request shape: stop immediately.
+        const retryable =
+          response.status === 404 || response.status === 400 || response.status === 422;
+        if (!retryable) {
+          throw new Error(`Groq review failed (HTTP ${lastStatus}): ${lastError}`);
+        }
+        continue;
+      }
+
+      const payload = await response.json().catch(() => null);
+      const content = payload?.choices?.[0]?.message?.content;
+      const parsed =
+        typeof content === "string" && content.trim() ? parseJsonLoose(content) : null;
+      if (parsed !== null) return parsed;
+
+      lastStatus = 200;
+      lastError =
+        typeof content === "string" && content.trim()
+          ? "Groq returned unreadable JSON."
+          : "Groq returned an empty completion (reasoning used the whole token budget).";
+    }
+  }
+
+  throw new Error(`Groq review failed (HTTP ${lastStatus || 0})${lastError ? `: ${lastError}` : "."}`);
+}
+
+const percent = (value, digits = 1) => Number((value * 100).toFixed(digits));
+
+/**
+ * Groq checks the shortlist instead of inventing probabilities: the chances come from the
+ * bookmakers, and Groq may only drop a leg the supplied data clearly argues against.
+ *
+ * @returns {Promise<Map<string, { keep: boolean, reason: string | null }>>}
+ */
+async function reviewWithGroq(candidates, apiKey, preferredModel, legCount) {
   const instructions =
-    `You are a football betting analyst building a ${legCount}-leg ${slipName} ` +
-    `(a ${legCount}-selection accumulator) from the day's best bets. ` +
-    "Candidates span several markets: 1X2, double chance, " +
-    "both teams to score, and over/under on goals, corners and bookings. " +
-    "For every candidate you receive the market and selection, the SportyTrader editorial tip " +
-    "or model probability, the live SportyBet price, and — when the competition is covered — " +
-    "both teams' league position, points, points-per-game, recent form string (most recent " +
-    "last) and goal record. " +
-    "Judge each selection independently and estimate its TRUE probability of winning, from 1 " +
-    "to 99 percent. Weigh the tip, price, table gap, recent form, goals scored and conceded, " +
-    "and how that fixture's profile fits the market (a leaky pair of defences lifts overs and " +
-    "both-teams-to-score; a lopsided table gap lifts the favourite's result and double chance). " +
-    `Then choose exactly ${legCount} with the best combination of high win probability and ` +
-    "value against the price, one leg per fixture. Do not spread probabilities into a tidy " +
-    "sequence and do not copy the example number. " +
-    "You have no injury, suspension, team-news or head-to-head feed, so never claim to know " +
-    "line-ups, injuries, transfers or past meetings — reason only from the data supplied. " +
-    "Do not invent facts or change a selection. Return JSON only in this exact shape: " +
-    '{"picks":[{"index":0,"probability":64}]}. ' +
-    `Return exactly ${legCount} picks. ` +
-    "Use each candidate's position in the input array as index, and probability as that " +
-    "selection's estimated chance of winning in whole percent (never 0, 1 or a 0-1 fraction).";
+    `You are checking legs for a ${legCount}-leg football accumulator that is meant to have a ` +
+    "real chance of winning. Each candidate already has a fair win chance worked out from " +
+    "bookmaker prices with the bookmaker margin removed (fairChancePercent), averaged across " +
+    "`books` bookmakers. Market prices are the strongest evidence available, so keep a leg " +
+    "unless the data supplied gives a concrete reason to doubt it: for example the league table " +
+    "and recent form point clearly the other way, both teams' goal records contradict a goals " +
+    "or both-teams-to-score pick, or SportyTrader's tip for the same fixture backs the opposite " +
+    "outcome. You have no team news, injury, suspension, line-up or head-to-head data, so never " +
+    "mention or assume any. For every candidate return its id, keep (true or false) and a reason " +
+    "of at most 15 words grounded only in the data supplied. Return JSON only, in this exact " +
+    'shape: {"reviews":[{"id":"c1","keep":true,"reason":"..."}]}, with one review per candidate.';
 
-  const candidates = JSON.stringify(
-    matches.map(
-      ({ home, away, league, market, selection, sourceTip, modelProbability, odds, kickoff, standings }) => ({
-        home,
-        away,
-        league,
-        market,
-        selection,
-        source: sourceTip,
-        sportyTraderProbability: modelProbability ?? null,
-        sportyBetOdds: odds,
-        bookImpliedProbability: Number.isFinite(Number(odds))
-          ? Number((100 / Number(odds)).toFixed(1))
-          : null,
-        kickoff,
-        standings: standings ?? null,
-      }),
-    ),
+  const payload = JSON.stringify(
+    candidates.map((candidate) => ({
+      id: candidate.id,
+      home: candidate.home,
+      away: candidate.away,
+      league: candidate.league,
+      kickoff: candidate.kickoff,
+      market: candidate.market,
+      selection: candidate.selection,
+      sportyBetOdds: candidate.odds,
+      fairChancePercent: percent(candidate.probability),
+      books: candidate.books,
+      priceVsFairPercent: percent(priceEdge(candidate.probability, candidate.odds)),
+      sportyTraderTips: candidate.fixtureTips,
+      standings: candidate.standings ?? null,
+    })),
   );
 
-  // Groq's reasoning-model guidance is explicit: keep every instruction in the user message rather
-  // than a system prompt, so the whole brief lives in one turn.
-  const messages = [{ role: "user", content: `${instructions}\n\nCandidates (JSON array):\n${candidates}` }];
+  // Groq's reasoning-model guidance: keep every instruction in the user message, not a system prompt.
+  const body = await callGroqJson(
+    [{ role: "user", content: `${instructions}\n\nCandidates (JSON array):\n${payload}` }],
+    apiKey,
+    preferredModel,
+  );
 
-  const models = [...new Set([preferredModel, ...GROQ_MODELS].filter(Boolean))];
-
-  const callGroq = async (extra) => {
-    const send = extra ? [...messages, ...extra] : messages;
-    let lastError = "";
-    let lastStatus = 0;
-    let settled = null;
-
-    // Independent failure modes, each worth a retry rather than a dead refresh:
-    //   - a retired model id (404/400 model_not_found);
-    //   - json_validate_failed, which on gpt-oss almost always means an EMPTY completion: the
-    //     model looped in reasoning and spent the whole completion budget (temperature below 0.5
-    //     is the documented trigger), so Groq validated "" and answered 400;
-    //   - a 200 whose content is empty or unparseable for the same reason.
-    for (const model of models) {
-      for (const responseFormat of GROQ_RESPONSE_FORMATS) {
-        const body = {
-          model,
-          // gpt-oss recommends 0.5-0.7; lower values repeat or go incoherent until the budget runs out.
-          temperature: 0.6,
-          top_p: 0.95,
-          max_completion_tokens: 4096,
-          messages: send,
-        };
-        if (responseFormat) body.response_format = responseFormat;
-        // Only the gpt-oss fallbacks accept reasoning_effort, and "low" leaves the budget for JSON.
-        if (/gpt-oss/i.test(model)) body.reasoning_effort = "low";
-
-        const response = await fetch(GROQ_URL, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(body),
-          // Reasoning plus a full slate occasionally runs past 25s.
-          signal: AbortSignal.timeout(40_000),
-        });
-
-        if (!response.ok) {
-          lastStatus = response.status;
-          const detail = await response.text().catch(() => "");
-          lastError = detail.slice(0, 300);
-
-          // 401/403/429 mean the key or the quota, not the request shape: stop immediately.
-          const retryable =
-            response.status === 404 || response.status === 400 || response.status === 422;
-          if (!retryable) {
-            throw new Error(`Groq analysis failed (HTTP ${lastStatus}): ${lastError}`);
-          }
-          continue;
-        }
-
-        const payload = await response.json().catch(() => null);
-        const content = payload?.choices?.[0]?.message?.content;
-        const parsed =
-          typeof content === "string" && content.trim() ? parseJsonLoose(content) : null;
-
-        if (parsed !== null) {
-          settled = parsed;
-          break;
-        }
-
-        lastStatus = 200;
-        lastError =
-          typeof content === "string" && content.trim()
-            ? "Groq returned unreadable JSON."
-            : "Groq returned an empty completion (reasoning used the whole token budget).";
-      }
-      if (settled !== null) break;
-    }
-
-    if (settled === null) {
-      throw new Error(
-        `Groq analysis failed (HTTP ${lastStatus || 0})${lastError ? `: ${lastError}` : "."}`,
-      );
-    }
-    return settled;
-  };
-
-  let result = await callGroq(null);
-  let picks = toPicks(result);
-  if (picks.every((pick) => pick.probability === picks[0].probability)) {
-    // Four identical probabilities means the model ranked by position instead of judging each
-    // selection; ask once more before showing a flat bar.
-    try {
-      const retried = toPicks(
-        await callGroq([
-          {
-            role: "user",
-            content:
-              "Every pick was given the same probability. Estimate each selection's own chance of " +
-              "winning separately from the data supplied, whole percent 1-99, and return the JSON again.",
-          },
-        ]),
-      );
-      if (!retried.every((pick) => pick.probability === retried[0].probability)) picks = retried;
-    } catch {
-      // Keep the first answer rather than failing the refresh.
-    }
+  if (!Array.isArray(body?.reviews)) throw new Error("Groq returned no reviews.");
+  const ids = new Set(candidates.map((candidate) => candidate.id));
+  const reviews = new Map();
+  for (const review of body.reviews) {
+    const id = String(review?.id ?? "");
+    if (!ids.has(id) || reviews.has(id)) continue;
+    const reason = typeof review?.reason === "string" ? review.reason.trim().slice(0, 160) : "";
+    reviews.set(id, { keep: review?.keep !== false, reason: reason || null });
   }
-  return picks;
-
-  function toPicks(body) {
-    if (!Array.isArray(body?.picks) || body.picks.length !== legCount) {
-      throw new Error(
-        `Groq did not return exactly ${legCount} predictions. Refresh to try again.`,
-      );
-    }
-
-    const seen = new Set();
-    const seenFixtures = new Set();
-    const normalizeProbability = (value) => {
-      const raw = Number(value);
-      if (!Number.isFinite(raw)) return null;
-      // Models sometimes answer on a 0-1 scale (or copy the example literally), so widen those.
-      const scaled = raw > 0 && raw <= 1 ? raw * 100 : raw;
-      return Math.min(99, Math.max(1, Math.round(scaled)));
-    };
-
-    return body.picks.map((pick) => {
-      const index = Number(pick?.index);
-      const probability = normalizeProbability(pick?.probability ?? pick?.confidence);
-      if (
-        !Number.isInteger(index) ||
-        index < 0 ||
-        index >= matches.length ||
-        seen.has(index) ||
-        probability === null
-      ) {
-        throw new Error("Groq returned invalid or duplicate prediction indexes.");
-      }
-      const fixtureKey = `${matches[index].home.toLowerCase()}|${matches[index].away.toLowerCase()}`;
-      if (seenFixtures.has(fixtureKey)) {
-        throw new Error("Groq selected the same fixture more than once.");
-      }
-      seen.add(index);
-      seenFixtures.add(fixtureKey);
-      return { ...matches[index], probability };
-    });
+  // Too few answers means the model lost track of the list; treat that as no review at all.
+  if (reviews.size < Math.ceil(candidates.length / 2)) {
+    throw new Error("Groq reviewed too few candidates.");
   }
+  return reviews;
 }
+
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Ghana keeps GMT all year, so the kickoff is shown in GMT. */
+function formatKickoff(timestamp) {
+  const date = new Date(timestamp);
+  const time = `${String(date.getUTCHours()).padStart(2, "0")}:${String(date.getUTCMinutes()).padStart(2, "0")}`;
+  return `${date.getUTCDate()} ${MONTH_NAMES[date.getUTCMonth()]}, ${time} GMT`;
+}
+
+async function fetchTips(day) {
+  const response = await fetch(SPORTYTRADER_URL, {
+    headers: {
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+      Referer: "https://www.sportytrader.com/",
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`SportyTrader returned HTTP ${response.status}.`);
+  return parsePredictions(await response.text(), day);
+}
+
+/** How far ahead fixtures from the odds feed are considered. */
+const WINDOW_HOURS = 24;
+
+const FAVOURITE_LEGS = {
+  home: { result: "Home Win", double: "Home or Draw" },
+  away: { result: "Away Win", double: "Draw or Away" },
+};
 
 export async function onRequestPost({ request, env }) {
   if (!env?.SMART_ACCA_GROQ_API_KEY) {
@@ -907,137 +861,229 @@ export async function onRequestPost({ request, env }) {
     return json({ day, marked: mark.length, added });
   }
 
+  const now = Date.now();
+  // The next 24 hours rather than the calendar day, so an evening refresh still finds fixtures.
+  const windowEnd = now + WINDOW_HOURS * 60 * 60 * 1000;
+
+  // SportyTrader is a second opinion now, not the source: if its page is blocked or empty, the
+  // slip is still built from the bookmakers' own prices.
+  let scrapedMatches = [];
+  let tipsError = null;
   try {
-    const response = await fetch(SPORTYTRADER_URL, {
-      headers: {
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
-        Referer: "https://www.sportytrader.com/",
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-      },
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!response.ok) throw new Error(`SportyTrader returned HTTP ${response.status}.`);
-    const html = await response.text();
-    const scrapedMatches = parsePredictions(html, day);
+    scrapedMatches = await fetchTips(day);
+  } catch (error) {
+    tipsError = error instanceof Error ? error.message : String(error);
+  }
+
+  try {
     const fixtures = uniqueFixtures([await loadFixtures({ request, env })]);
-    const now = Date.now();
+    const candidates = new Map();
+    const tipsByFixture = new Map();
 
-    // 1. Book each tip against a feed fixture: this decides the SportyBet market/outcome pair.
-    const booked = scrapedMatches.flatMap((pick) => {
-      const leg = {
-        home: pick.home,
-        away: pick.away,
-        market: pick.market,
-        selection: pick.selection,
-      };
-      const entry = matchBetslipLegs([leg], fixtures).matched[0];
-      if (!entry) return [];
-
+    const addCandidate = (match, leg, tip = null) => {
+      const kickoffAt = Date.parse(match?.fixture?.date ?? "");
       // A fixture that has kicked off can no longer be booked, so it never reaches the slip.
-      const kickoffAt = Date.parse(entry.match?.fixture?.date ?? "");
-      if (Number.isFinite(kickoffAt) && kickoffAt <= now) return [];
+      if (!Number.isFinite(kickoffAt) || kickoffAt <= now) return;
+      const booking = toSportyBetSelections([{ leg, match }]).bookings[0];
+      if (!booking) return;
 
-      const booking = toSportyBetSelections([entry]).bookings[0];
-      if (!booking) return [];
-
-      return [
-        {
-          ...pick,
-          league: entry.match?.league?.name || pick.league,
-          leagueId: entry.match?.league?.id ?? null,
-          booking,
-          kickoffAt,
-          feedMatch: entry.match,
-        },
-      ];
-    });
-
-    // 2. Price them. 1X2 comes from the feed; deeper markets need SportyBet's own event book.
-    const deeperEvents = [
-      ...new Set(
-        booked.filter((pick) => pick.booking.marketId !== "1").map((pick) => pick.booking.eventId),
-      ),
-    ];
-    const eventOdds = await loadEventOdds(env, deeperEvents);
-
-    const matches = booked.flatMap((pick) => {
-      let odds = NaN;
-      if (pick.booking.marketId === "1") {
-        const side = selectionSide({ market: pick.market, selection: pick.selection }, pick.feedMatch);
-        const feedOdds = (pick.feedMatch?.odds ?? []).find(
-          (row) => String(row?.value ?? "").toLowerCase() === side,
-        );
-        odds =
-          Number(pick.feedMatch?.book_odds?.[side]?.books?.SportyBet) ||
-          Number(pick.feedMatch?.book_odds?.[side]?.best) ||
-          Number(feedOdds?.odd);
-      } else {
-        const prices = eventOdds.get(pick.booking.eventId);
-        odds = Number(
-          prices?.[
-            priceKey(pick.booking.marketId, pick.booking.outcomeId, pick.booking.specifier)
-          ],
-        );
+      const key = priceKey(`${booking.eventId}|${booking.marketId}`, booking.outcomeId, booking.specifier);
+      const existing = candidates.get(key);
+      if (existing) {
+        if (tip && !existing.sourceTip) existing.sourceTip = tip.sourceTip;
+        return;
       }
-      if (!Number.isFinite(odds) || odds <= 1) return [];
+      candidates.set(key, {
+        home: match.teams?.home?.name ?? leg.home,
+        away: match.teams?.away?.name ?? leg.away,
+        league: match.league?.name || tip?.league || "",
+        leagueId: match.league?.id ?? null,
+        market: leg.market,
+        selection: leg.selection,
+        sourceTip: tip?.sourceTip ?? null,
+        booking,
+        kickoffAt,
+        kickoff: formatKickoff(kickoffAt),
+        fixtureKey: booking.eventId,
+        consensus: consensus1x2(match.book_odds),
+        feedMatch: match,
+      });
+    };
 
-      const { feedMatch, ...rest } = pick;
-      return [{ ...rest, odds }];
+    // 1. SportyTrader's tips, booked against a feed fixture (any market the panel can book).
+    for (const tip of scrapedMatches) {
+      const leg = { home: tip.home, away: tip.away, market: tip.market, selection: tip.selection };
+      const entry = matchBetslipLegs([leg], fixtures).matched[0];
+      if (!entry?.match?.sr_id) continue;
+      const tips = tipsByFixture.get(entry.match.sr_id) ?? [];
+      tips.push(`${tip.market}: ${tip.selection}${tip.modelProbability ? ` (${tip.modelProbability}%)` : ""}`);
+      tipsByFixture.set(entry.match.sr_id, tips);
+      addCandidate(entry.match, leg, tip);
+    }
+
+    // 2. Every fixture in the window with a clear favourite: its win, and its win-or-draw.
+    for (const match of fixtures) {
+      const kickoffAt = Date.parse(match?.fixture?.date ?? "");
+      if (!match?.sr_id || !Number.isFinite(kickoffAt) || kickoffAt <= now || kickoffAt > windowEnd) {
+        continue;
+      }
+      const consensus = consensus1x2(match.book_odds);
+      if (!consensus) continue;
+      const side = consensus.home >= consensus.away ? "home" : "away";
+      const names = { home: match.teams?.home?.name, away: match.teams?.away?.name };
+      if (consensus[side] >= MIN_LEG_PROBABILITY) {
+        addCandidate(match, { ...names, market: "1X2", selection: FAVOURITE_LEGS[side].result });
+      }
+      if (consensus[side] + consensus.draw >= MIN_LEG_PROBABILITY) {
+        addCandidate(match, { ...names, market: "Double Chance", selection: FAVOURITE_LEGS[side].double });
+      }
+    }
+
+    // 3. Price them. The feed carries SportyBet's 1X2; anything else needs SportyBet's event book.
+    //    Fetch the events most likely to matter first, so the request cap drops only weak ones.
+    const all = [...candidates.values()];
+    for (const candidate of all) {
+      candidate.prior = fairProbability(candidate.booking, candidate.consensus, null)?.probability ?? null;
+    }
+    const needsEvent = (candidate) =>
+      candidate.booking.marketId !== "1" ||
+      !Number(candidate.feedMatch?.book_odds?.[selectionSide(candidate, candidate.feedMatch)]?.books?.SportyBet);
+    const eventIds = [
+      ...new Set(
+        all
+          .filter((candidate) => needsEvent(candidate) && (candidate.prior ?? 1) >= MIN_LEG_PROBABILITY)
+          .sort((left, right) => (right.prior ?? 0.6) - (left.prior ?? 0.6))
+          .map((candidate) => candidate.booking.eventId),
+      ),
+    ].slice(0, MAX_EVENT_FETCHES);
+    const eventOdds = await loadEventOdds(eventIds);
+
+    const priced = all.flatMap((candidate) => {
+      const { booking, feedMatch, consensus } = candidate;
+      const eventPrices = eventOdds.get(booking.eventId) ?? null;
+      const odds =
+        (booking.marketId === "1"
+          ? Number(feedMatch?.book_odds?.[selectionSide(candidate, feedMatch)]?.books?.SportyBet)
+          : NaN) ||
+        Number(eventPrices?.[priceKey(booking.marketId, booking.outcomeId, booking.specifier)]);
+      if (!Number.isFinite(odds) || odds <= 1) return [];
+      const fair = fairProbability(booking, consensus, eventPrices);
+      if (!fair) return [];
+      const fixtureTips = tipsByFixture.get(booking.eventId) ?? [];
+      return [{ ...candidate, odds, probability: fair.probability, books: fair.books, fixtureTips }];
     });
 
-    if (matches.length < legCount) {
+    const eligible = priced.filter(isEligible);
+    const eligibleFixtures = new Set(eligible.map((candidate) => candidate.fixtureKey));
+    if (eligibleFixtures.size < legCount) {
       return json(
         {
           error:
-            scrapedMatches.length === 0
-              ? `SportyTrader's page had no readable predictions for ${day}. ` +
-                "Most cards still use other markets, so try again later in the day."
-              : `SportyTrader has ${scrapedMatches.length} readable tips for ${day}, but only ` +
-                `${matches.length} are still unstarted and priced by SportyBet ` +
-                `(a ${legCount}-leg slip needs ${legCount}).`,
+            `Only ${eligibleFixtures.size} fixture(s) in the next ${WINDOW_HOURS} hours have a leg at least ` +
+            `${Math.round(MIN_LEG_PROBABILITY * 100)}% likely and priced ${MIN_LEG_ODDS.toFixed(2)} or ` +
+            `more on SportyBet (a ${legCount}-leg slip needs ${legCount}). Try a shorter slip, or ` +
+            "refresh later.",
+          tipsError,
         },
         422,
       );
     }
 
     const used = await readUsed(kv, day);
-    const unused = matches.filter(
-      (match) => !excluded.has(pickKey(match)) && !used.has(pickKey(match)),
+    const usedFixtures = new Set([...used, ...excluded].map(fixtureOfKey));
+    const unused = eligible.filter(
+      (candidate) => !usedFixtures.has(fixtureOfKey(pickKey(candidate))),
     );
+    const unusedFixtures = new Set(unused.map((candidate) => candidate.fixtureKey));
 
     // Never repeat a batch that was already slipped or logged: report exhaustion instead, so the
     // panel can offer to reset the day's list rather than silently re-serving the same legs.
-    if (unused.length < legCount) {
+    if (unusedFixtures.size < legCount) {
       return json(
         {
           error:
-            `Only ${unused.length} fresh pick(s) left for ${day} — ${used.size} already slipped or logged. ` +
-            `A ${legCount}-leg slip needs ${legCount}. Refreshing later picks up newly published tips, ` +
-            "or reset today's list to start over.",
+            `Only ${unusedFixtures.size} fresh fixture(s) left for ${day} — ${used.size} pick(s) already ` +
+            `slipped or logged. A ${legCount}-leg slip needs ${legCount}. Refreshing later picks up ` +
+            "newly priced fixtures, or reset today's list to start over.",
           exhausted: true,
           usedCount: used.size,
-          availableCount: unused.length,
+          availableCount: unusedFixtures.size,
           legs: legCount,
         },
         409,
       );
     }
 
-    const enriched = await addStandingsContext(env, unused);
-    const picks = (
-      await rankWithGroq(enriched, env.SMART_ACCA_GROQ_API_KEY, env.SMART_ACCA_GROQ_MODEL, legCount)
-    ).map(({ standings, ...pick }) => pick);
+    const shortlisted = (await addStandingsContext(env, shortlist(unused))).map((candidate, index) => ({
+      ...candidate,
+      id: `c${index + 1}`,
+    }));
+
+    let reviews = null;
+    let reviewError = null;
+    try {
+      reviews = await reviewWithGroq(
+        shortlisted,
+        env.SMART_ACCA_GROQ_API_KEY,
+        env.SMART_ACCA_GROQ_MODEL,
+        legCount,
+      );
+    } catch (error) {
+      // The probabilities do not depend on Groq, so an outage costs the check, not the slip.
+      reviewError = error instanceof Error ? error.message : String(error);
+    }
+
+    const kept = shortlisted.filter((candidate) => reviews?.get(candidate.id)?.keep !== false);
+    const legs = buildAcca(kept, legCount);
+    if (legs.length < legCount) {
+      return json(
+        {
+          error:
+            `Groq ruled out too many legs: only ${legs.length} strong fixture(s) passed its check ` +
+            `(a ${legCount}-leg slip needs ${legCount}). Try a shorter slip, or refresh later.`,
+          rejected: shortlisted
+            .filter((candidate) => reviews?.get(candidate.id)?.keep === false)
+            .map((candidate) => ({
+              home: candidate.home,
+              away: candidate.away,
+              selection: candidate.selection,
+              reason: reviews.get(candidate.id).reason,
+            })),
+        },
+        422,
+      );
+    }
 
     return json({
       day,
       source: SPORTYTRADER_URL,
       legs: legCount,
+      accaProbability: percent(accaProbability(legs)),
+      reviewed: reviews !== null,
+      reviewError,
+      tipsError,
       scrapedCount: scrapedMatches.length,
+      candidateCount: priced.length,
       analyzedCount: unused.length,
+      shortlistCount: shortlisted.length,
       usedCount: used.size,
-      matches: picks,
+      matches: legs.map((leg) => ({
+        home: leg.home,
+        away: leg.away,
+        league: leg.league,
+        market: leg.market,
+        selection: leg.selection,
+        odds: leg.odds,
+        probability: percent(leg.probability, 0),
+        fairOdds: Number((1 / leg.probability).toFixed(2)),
+        edge: percent(priceEdge(leg.probability, leg.odds)),
+        books: leg.books,
+        sourceTip: leg.sourceTip,
+        reason: reviews?.get(leg.id)?.reason ?? null,
+        booking: leg.booking,
+        kickoff: leg.kickoff,
+        kickoffAt: leg.kickoffAt,
+      })),
     });
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : String(error) }, 502);

@@ -57,14 +57,14 @@ uses, then lists the matched fixtures with SportyBet/BetBoro links, the SportyBe
 
 Scans show an indeterminate progress bar with elapsed seconds while the vision request runs.
 
-SmartACCA scrapes today's SportyTrader tips — editorial cards plus the "1X2 model" table — across
-1X2, double chance, both teams to score and over/under on goals, corners and bookings. Same-game
-combos are skipped because they cannot be booked as one leg. It asks the dashboard server's Groq
-key for each candidate's estimated win chance and the four best picks, and prices every leg from
-SportyBet (the feed for 1X2, SportyBet's own event book for the deeper markets), so the combined
-odds and the GHS 22.50 default stake's potential return are real bookable numbers. Fixtures that
-have already kicked off are dropped. Each pick shows a red→green bar with Groq's win-chance
-percentage beside it.
+SmartACCA prices every fixture in the next 24 hours from the bookmakers themselves: each leg's
+win chance is the 1X2 price with the bookmaker margin removed, averaged across SportyBet, MSport
+and BetBoro (deeper markets use SportyBet's own market). It keeps legs at least 55% likely, priced
+1.25 or more and no more than 10% under fair, and builds the slip from the most likely leg of each
+fixture. Groq then checks the strongest 16 against form, table and SportyTrader's tips and may drop
+a leg, with a one-line reason; if Groq is down, the slip is built from prices alone. SportyTrader
+tips are an extra source and a second opinion, not required. Each pick shows a red→green bar with
+its win chance, its fair odds, Groq's reason, and the status line shows the chance all legs win.
 
 The 🔃 button pulls a fresh batch. The **Slip** selector sizes it as a double, treble or 4-fold.
 **Add to SportyBet** opens the share slip and logs it; **Add to BetBoro** only logs it. Either
