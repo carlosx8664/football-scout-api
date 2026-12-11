@@ -204,7 +204,8 @@ export async function onRequestPost({ request, env, params }) {
       return json({ error: `No ${label} active bet with id "${id}".` }, 404);
     }
 
-    const plan = planSettlement(bet, body?.outcome ?? "win", body);
+    // No default: a request that does not say how the bet ended must never pay out as a win.
+    const plan = planSettlement(bet, body?.outcome, body);
     if (plan.error) return json({ error: plan.error }, 400);
 
     const totalStake = round2(

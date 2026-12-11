@@ -103,10 +103,13 @@ export async function onRequestPost({ request, env }) {
            VALUES (?, ?, ?, 'withdrawal', ?, ?)`,
         )
         .bind(crypto.randomUUID(), from.id, from.bookie_name, amount, mode),
+      // Money moving between bookies is not new money: tagged TRANSFER_TO_BOOKIE, the incoming
+      // side stays out of "Total deposited" (the outgoing side was never counted as withdrawn).
       db
         .prepare(
-          `INSERT INTO wallet_transfers (id, wallet_id, bookie_name, kind, amount, is_simulation)
-           VALUES (?, ?, ?, 'deposit', ?, ?)`,
+          `INSERT INTO wallet_transfers
+             (id, wallet_id, bookie_name, kind, transfer_type, amount, is_simulation)
+           VALUES (?, ?, ?, 'deposit', 'TRANSFER_TO_BOOKIE', ?, ?)`,
         )
         .bind(crypto.randomUUID(), to.id, to.bookie_name, amount, mode),
     ]);

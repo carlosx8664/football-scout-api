@@ -15,7 +15,8 @@ import { onRequestPost as settleMugBet } from "../functions/api/mug-bets/[id]/se
 import { onRequestDelete as reverseTransfer } from "../functions/api/transfers/[id].js";
 import { onRequestPost as injectCapital } from "../functions/api/wallets/capital-injection.js";
 import { onRequestPost as moveCash } from "../functions/api/wallets/[id]/transfers.js";
-import { ensureWallets } from "../shared/wallets.js";
+import { onRequestPost as recycle } from "../functions/api/wallets/recycle.js";
+import { ensureWallets, walletPayload } from "../shared/wallets.js";
 import { createD1 } from "./helpers/fake-d1.js";
 
 let db;
@@ -273,5 +274,71 @@ describe("REAL and SIMULATION stay separate", () => {
     assert.equal((await settle(id, false)).status, 200);
     assert.equal(balance("real-sportybet"), 310);
     assert.equal(balance("sim-sportybet"), simBefore);
+  });
+});
+
+describe("Stage 5 server-side checks", () => {
+  test("a top-up larger than the stored MOMO reserve is refused, whatever MOMO the request claims", async () => {
+    await result(call(injectCapital, { body: { amount: 100, simulation: true } }));
+    const topUp = await result(
+      call(moveCash, {
+        params: { id: "sim-sportybet" },
+        body: { kind: "deposit", amount: 500, momo: 10_000, simulation: true },
+      }),
+    );
+
+    assert.equal(topUp.status, 409);
+    assert.match(topUp.body.error, /Momo holds 100/);
+    assert.equal(balance("sim-sportybet"), 250);
+    assert.equal(reserve(1), 100);
+  });
+
+  test("two top-ups that together exceed MOMO: one goes through, one is refused", async () => {
+    await result(call(injectCapital, { body: { amount: 150, simulation: true } }));
+    db.raceNextBatches(2);
+    const topUp = (walletId) =>
+      result(
+        call(moveCash, {
+          params: { id: walletId },
+          body: { kind: "deposit", amount: 100, simulation: true },
+        }),
+      );
+    const [a, b] = await Promise.all([topUp("sim-sportybet"), topUp("sim-betboro")]);
+
+    assert.deepEqual([a.status, b.status].sort(), [201, 409]);
+    assert.equal(reserve(1), 50);
+    assert.equal(balance("sim-sportybet") + balance("sim-betboro"), 600);
+  });
+
+  test("a recycle between bookies does not count as new money deposited", async () => {
+    const before = (await walletPayload(db, true)).cashFlow.deposited;
+    const moved = await result(
+      call(recycle, {
+        body: {
+          fromWalletId: "sim-sportybet",
+          toWalletId: "sim-betboro",
+          amount: 100,
+          simulation: true,
+        },
+      }),
+    );
+
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    assert.equal(balance("sim-sportybet"), 150);
+    assert.equal(balance("sim-betboro"), 350);
+    assert.equal((await walletPayload(db, true)).cashFlow.deposited, before);
+  });
+
+  test("a settle that does not say how the bet ended pays nothing", async () => {
+    const id = await logArb();
+    const missing = await result(
+      call(settleBet, { params: { id }, body: { winner: "a", simulation: true } }),
+    );
+
+    assert.equal(missing.status, 400);
+    assert.match(missing.body.error, /outcome/);
+    assert.equal(balance("sim-sportybet"), 210);
+    assert.equal(count("SELECT count(*) AS n FROM active_bets"), 1);
+    assert.equal(count("SELECT count(*) AS n FROM history"), 0);
   });
 });

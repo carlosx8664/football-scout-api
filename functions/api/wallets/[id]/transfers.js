@@ -13,7 +13,8 @@ import {
 /**
  * POST /api/wallets/:id/transfers
  *
- * Body: `{ kind: "deposit" | "withdrawal", amount: number, momo?: number, simulation?: boolean }`
+ * Body: `{ kind: "deposit" | "withdrawal", amount: number, simulation?: boolean }` (a `momo`
+ * field from older dashboards is ignored).
  *
  * Logs a cash movement with no amount cap and no rate limit: a top-up is limited only by the Momo
  * reserve it draws from, and a withdrawal by the bookie balance it leaves. The balance update and
@@ -43,11 +44,7 @@ export async function onRequestPost({ request, env, params }) {
     return json({ error: "Enter an amount greater than 0." }, 400);
   }
 
-  // The Momo figure the client is showing: the plan leftover plus whatever has been withdrawn.
-  const requestedMomo = Number(body?.momo);
-  const momoBefore =
-    Number.isFinite(requestedMomo) && requestedMomo >= 0 ? round2(requestedMomo) : null;
-
+  // `body.momo` (the figure the dashboard shows) is ignored: only the stored reserve counts.
   const simulation = parseSimulation(body?.simulation);
   const mode = modeValue(simulation);
 
@@ -72,17 +69,14 @@ export async function onRequestPost({ request, env, params }) {
       );
     }
 
-    /**
-     * A top-up can only spend money that is sitting in Momo (plan leftover + withdrawn cash), so
-     * the client's displayed total gates the amount while the stored reserve is what moves.
-     */
+    // A top-up can only spend money the stored Momo reserve holds. The dashboard shows this same
+    // figure, but the server never trusts a number sent by the browser.
     const stored = await loadCashReserve(db, simulation);
-    const available = momoBefore ?? stored;
-    if (kind === "deposit" && amount > available) {
+    if (kind === "deposit" && amount > stored) {
       return json(
         {
           error:
-            `Not enough cash in the reserves: Momo holds ${round2(available)}, ` +
+            `Not enough cash in the reserves: Momo holds ${round2(stored)}, ` +
             `so you cannot top up ${amount}.`,
         },
         409,
@@ -118,14 +112,16 @@ export async function onRequestPost({ request, env, params }) {
           mode,
         ),
       // The money comes out of the Momo pot on a top-up and lands back in it on a withdrawal, on
-      // top of whatever is there now; it never drops below zero (the top-up may draw on the
-      // plan leftover the client counts, which the stored pot does not hold).
+      // top of whatever is there now. A top-up the pot can no longer cover (another change spent
+      // it first) trips the balance CHECK, and the whole batch rolls back. The VALUES row only
+      // lands when this mode has no reserve row yet (a top-up is refused above in that case);
+      // MAX keeps it valid, because SQLite checks it before it sees the conflict.
       db
         .prepare(
           `INSERT INTO cash_reserve (is_simulation, balance, updated_at)
            VALUES (?, MAX(0, ?), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
            ON CONFLICT (is_simulation) DO UPDATE SET
-             balance = MAX(0, round(cash_reserve.balance - ?, 2)),
+             balance = round(cash_reserve.balance - ?, 2),
              updated_at = excluded.updated_at`,
         )
         .bind(mode, round2(-delta), delta),
