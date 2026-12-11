@@ -1,5 +1,7 @@
 import {
   DB_UNAVAILABLE_MESSAGE,
+  alreadyClosed,
+  changedRows,
   dbError,
   getDb,
   json,
@@ -58,28 +60,35 @@ export async function onRequestPost({ request, env, params }) {
     const stake = round2(Number(bet.stake));
     const payout = won ? round2(stake * Number(bet.odds)) : 0;
 
-    const statements = [
-      db
-        .prepare(
-          `UPDATE mug_bets
-              SET status = ?, payout = ?, settled_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-            WHERE id = ? AND is_simulation = ?`,
-        )
-        .bind(won ? "won" : "lost", payout, id, mode),
-    ];
+    // Settle once: the payout applies only while the mug bet is still open, and the status change
+    // runs last with the same guard, so a repeat request changes nothing.
+    const statements = [];
 
     if (payout > 0) {
       statements.push(
         db
           .prepare(
             `UPDATE wallets SET balance = balance + ?
-              WHERE bookie_name = ? AND is_simulation = ?`,
+              WHERE bookie_name = ? AND is_simulation = ?
+                AND EXISTS (SELECT 1 FROM mug_bets
+                             WHERE id = ? AND is_simulation = ? AND status = 'open')`,
           )
-          .bind(payout, bet.bookie_name, mode),
+          .bind(payout, bet.bookie_name, mode, id, mode),
       );
     }
 
-    await db.batch(statements);
+    statements.push(
+      db
+        .prepare(
+          `UPDATE mug_bets
+              SET status = ?, payout = ?, settled_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE id = ? AND is_simulation = ? AND status = 'open'`,
+        )
+        .bind(won ? "won" : "lost", payout, id, mode),
+    );
+
+    const results = await db.batch(statements);
+    if (changedRows(results.at(-1)) === 0) return alreadyClosed("mug bet");
 
     const row = await db.prepare("SELECT * FROM mug_bets WHERE id = ?").bind(id).first();
 

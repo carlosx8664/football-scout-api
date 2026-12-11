@@ -1,5 +1,7 @@
 import {
   DB_UNAVAILABLE_MESSAGE,
+  alreadyClosed,
+  changedRows,
   dbError,
   getDb,
   json,
@@ -57,22 +59,27 @@ export async function onRequestDelete({ request, env, params }) {
       );
     }
 
-    const nextReserve = round2(reserve - amount);
-
-    await db.batch([
+    // Reverse once: the pot shrinks by the amount only while the injection row still exists, and
+    // the delete runs last, so a repeat request changes nothing. A pot that another change has
+    // already spent trips the balance CHECK and nothing applies.
+    const results = await db.batch([
+      db
+        .prepare(
+          `UPDATE cash_reserve
+              SET balance = round(balance - ?, 2),
+                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE is_simulation = ?
+              AND EXISTS (SELECT 1 FROM wallet_transfers WHERE id = ? AND is_simulation = ?)`,
+        )
+        .bind(amount, mode, id, mode),
       db
         .prepare("DELETE FROM wallet_transfers WHERE id = ? AND is_simulation = ?")
         .bind(id, mode),
-      db
-        .prepare(
-          `INSERT INTO cash_reserve (is_simulation, balance, updated_at)
-           VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-           ON CONFLICT (is_simulation) DO UPDATE SET
-             balance = excluded.balance,
-             updated_at = excluded.updated_at`,
-        )
-        .bind(mode, nextReserve),
     ]);
+
+    if (changedRows(results.at(-1)) === 0) return alreadyClosed("capital injection");
+
+    const nextReserve = await loadCashReserve(db, simulation);
 
     return json({
       ...(await walletPayload(db, simulation)),

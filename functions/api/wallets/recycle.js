@@ -87,9 +87,12 @@ export async function onRequestPost({ request, env }) {
       );
     }
 
+    // A source wallet another change already drained trips the balance CHECK: nothing applies.
     await db.batch([
       db
-        .prepare("UPDATE wallets SET balance = balance - ? WHERE id = ? AND is_simulation = ?")
+        .prepare(
+          "UPDATE wallets SET balance = round(balance - ?, 2) WHERE id = ? AND is_simulation = ?",
+        )
         .bind(amount, from.id, mode),
       db
         .prepare("UPDATE wallets SET balance = balance + ? WHERE id = ? AND is_simulation = ?")

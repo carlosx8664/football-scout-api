@@ -7,7 +7,6 @@ import {
   modeValue,
   parseSimulation,
   round2,
-  setCashReserve,
   walletPayload,
 } from "../../../../shared/wallets.js";
 
@@ -92,9 +91,14 @@ export async function onRequestPost({ request, env, params }) {
 
     const delta = kind === "deposit" ? amount : -amount;
 
+    // One transaction: the wallet, the ledger row and the Momo pot move together. The pot moves
+    // by the amount rather than being overwritten with a total read earlier, so two moves at once
+    // are both counted. A withdrawal another change already covered trips the balance CHECK.
     await db.batch([
       db
-        .prepare("UPDATE wallets SET balance = balance + ? WHERE id = ? AND is_simulation = ?")
+        .prepare(
+          "UPDATE wallets SET balance = round(balance + ?, 2) WHERE id = ? AND is_simulation = ?",
+        )
         .bind(delta, id, mode),
       db
         .prepare(
@@ -113,12 +117,19 @@ export async function onRequestPost({ request, env, params }) {
           amount,
           mode,
         ),
+      // The money comes out of the Momo pot on a top-up and lands back in it on a withdrawal, on
+      // top of whatever is there now; it never drops below zero (the top-up may draw on the
+      // plan leftover the client counts, which the stored pot does not hold).
+      db
+        .prepare(
+          `INSERT INTO cash_reserve (is_simulation, balance, updated_at)
+           VALUES (?, MAX(0, ?), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+           ON CONFLICT (is_simulation) DO UPDATE SET
+             balance = MAX(0, round(cash_reserve.balance - ?, 2)),
+             updated_at = excluded.updated_at`,
+        )
+        .bind(mode, round2(-delta), delta),
     ]);
-
-    // The money comes out of the Momo pot on a top-up and lands back in it on a withdrawal, on
-    // top of whatever was already there.
-    const nextReserve = Math.max(0, round2(stored - delta));
-    await setCashReserve(db, simulation, nextReserve);
 
     const payload = await walletPayload(db, simulation);
     return json(

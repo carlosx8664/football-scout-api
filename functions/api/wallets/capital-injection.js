@@ -38,9 +38,8 @@ export async function onRequestPost({ request, env }) {
       return json({ error: "No wallet is available for this capital injection." }, 409);
     }
 
-    const reserve = await loadCashReserve(db, simulation);
-    const nextReserve = round2(reserve + amount);
-
+    // The pot grows by the amount on top of whatever it holds now, never by overwriting it with
+    // a total read earlier, so two changes at once are both counted.
     await db.batch([
       db
         .prepare(
@@ -54,11 +53,13 @@ export async function onRequestPost({ request, env }) {
           `INSERT INTO cash_reserve (is_simulation, balance, updated_at)
            VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
            ON CONFLICT (is_simulation) DO UPDATE SET
-             balance = excluded.balance,
+             balance = round(cash_reserve.balance + excluded.balance, 2),
              updated_at = excluded.updated_at`,
         )
-        .bind(mode, nextReserve),
+        .bind(mode, amount),
     ]);
+
+    const nextReserve = await loadCashReserve(db, simulation);
 
     return json(
       {

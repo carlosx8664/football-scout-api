@@ -1,5 +1,7 @@
 import {
   DB_UNAVAILABLE_MESSAGE,
+  alreadyClosed,
+  changedRows,
   dbError,
   getDb,
   json,
@@ -234,13 +236,19 @@ export async function onRequestPost({ request, env, params }) {
 
     const historyId = crypto.randomUUID();
 
-    await db.batch([
+    // Settle once: every credit and the history row apply only while the bet is still open, and
+    // the delete runs last. A second request for the same bet (double click, two tabs, a retry, or
+    // a cancel racing this settle) changes nothing; the batch is one transaction.
+    const stillOpen = "EXISTS (SELECT 1 FROM active_bets WHERE id = ? AND is_simulation = ?)";
+
+    const results = await db.batch([
       ...plan.credits.map((credit) =>
         db
           .prepare(
-            "UPDATE wallets SET balance = balance + ? WHERE bookie_name = ? AND is_simulation = ?",
+            `UPDATE wallets SET balance = balance + ?
+              WHERE bookie_name = ? AND is_simulation = ? AND ${stillOpen}`,
           )
-          .bind(credit.amount, credit.bookie, mode),
+          .bind(credit.amount, credit.bookie, mode, id, mode),
       ),
       db
         .prepare(
@@ -248,7 +256,7 @@ export async function onRequestPost({ request, env, params }) {
              id, event_name, winning_bookie, net_profit, is_simulation, settlement_type,
              bookie_a_name, bookie_a_stake, bookie_b_name, bookie_b_stake, total_stake, kind,
              is_free_bet, logged_at, kickoff, sport
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${stillOpen}`,
         )
         .bind(
           historyId,
@@ -271,10 +279,15 @@ export async function onRequestPost({ request, env, params }) {
           bet.kickoff ?? null,
           // Carried over so History can badge the sport the bet was logged under.
           bet.sport ?? "football",
-        ),      db
+          id,
+          mode,
+        ),
+      db
         .prepare("DELETE FROM active_bets WHERE id = ? AND is_simulation = ?")
         .bind(id, mode),
     ]);
+
+    if (changedRows(results.at(-1)) === 0) return alreadyClosed();
 
     return json({
       id: historyId,

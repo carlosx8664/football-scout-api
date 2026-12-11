@@ -1,5 +1,7 @@
 import {
   DB_UNAVAILABLE_MESSAGE,
+  alreadyClosed,
+  changedRows,
   dbError,
   getDb,
   json,
@@ -70,13 +72,18 @@ export async function onRequestDelete({ request, env, params }) {
     );
     const historyId = crypto.randomUUID();
 
-    await db.batch([
+    // Cancel once: refunds and the audit row apply only while the bet is still open, and the
+    // delete runs last, so a repeat (or a settle racing this cancel) changes nothing.
+    const stillOpen = "EXISTS (SELECT 1 FROM active_bets WHERE id = ? AND is_simulation = ?)";
+
+    const results = await db.batch([
       ...[...refunds].map(([bookie, amount]) =>
         db
           .prepare(
-            "UPDATE wallets SET balance = balance + ? WHERE bookie_name = ? AND is_simulation = ?",
+            `UPDATE wallets SET balance = balance + ?
+              WHERE bookie_name = ? AND is_simulation = ? AND ${stillOpen}`,
           )
-          .bind(amount, bookie, mode),
+          .bind(amount, bookie, mode, id, mode),
       ),
       db
         .prepare(
@@ -84,7 +91,7 @@ export async function onRequestDelete({ request, env, params }) {
              id, event_name, winning_bookie, net_profit, is_simulation, settlement_type,
              bookie_a_name, bookie_a_stake, bookie_b_name, bookie_b_stake, total_stake, kind,
              is_free_bet, kickoff, logged_at
-           ) VALUES (?, ?, NULL, 0, ?, 'cancelled', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) SELECT ?, ?, NULL, 0, ?, 'cancelled', ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${stillOpen}`,
         )
         .bind(
           historyId,
@@ -101,9 +108,13 @@ export async function onRequestDelete({ request, env, params }) {
           // Cancelled rows are audit entries; keep the placed time so History still buckets them
           // by the day the bet was made when there is no kickoff.
           bet.created_at ?? null,
+          id,
+          mode,
         ),
       db.prepare("DELETE FROM active_bets WHERE id = ? AND is_simulation = ?").bind(id, mode),
     ]);
+
+    if (changedRows(results.at(-1)) === 0) return alreadyClosed();
 
     return json({
       id,

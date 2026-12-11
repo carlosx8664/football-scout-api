@@ -1,5 +1,6 @@
 import {
   DB_UNAVAILABLE_MESSAGE,
+  changedRows,
   dbError,
   getDb,
   json,
@@ -309,16 +310,16 @@ export async function onRequestPost({ request, env }) {
       }
     }
 
-    await db.batch([
-      ...legs
-        .filter((leg, index) => leg.stake > 0 && !(freeBet && index === 0))
-        .map((leg) =>
-          db
-            .prepare(
-              "UPDATE wallets SET balance = balance - ? WHERE bookie_name = ? AND is_simulation = ?",
-            )
-            .bind(leg.stake, leg.name, modeValue(simulation)),
-        ),
+    // Log once: the bet row goes in first and, for an arb, only if no other bet on this match
+    // slipped in since the check above. The debits then apply only if that row exists. A debit
+    // the wallet can no longer cover trips the balance CHECK and rolls the whole batch back.
+    const noOpenBetOnMatch =
+      kind === "arb"
+        ? `WHERE NOT EXISTS (SELECT 1 FROM active_bets
+             WHERE is_simulation = ?
+               AND (sr_event_id = ? OR lower(trim(event_name)) = lower(trim(?))))`
+        : "";
+    const written = await db.batch([
       db
         .prepare(
           `INSERT INTO active_bets (
@@ -326,7 +327,7 @@ export async function onRequestPost({ request, env }) {
              bookie_a_name, bookie_a_selection, bookie_a_odds, bookie_a_stake,
              bookie_b_name, bookie_b_selection, bookie_b_odds, bookie_b_stake,
              profit_percent, is_simulation, kickoff, sr_event_id, sport
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ${noOpenBetOnMatch}`,
         )
         .bind(
           id,
@@ -346,8 +347,31 @@ export async function onRequestPost({ request, env }) {
           kickoffValue,
           srEventId,
           sport,
+          ...(kind === "arb" ? [modeValue(simulation), srEventId, eventName] : []),
+        ),
+      ...legs
+        .filter((leg, index) => leg.stake > 0 && !(freeBet && index === 0))
+        .map((leg) =>
+          db
+            .prepare(
+              `UPDATE wallets SET balance = round(balance - ?, 2)
+                WHERE bookie_name = ? AND is_simulation = ?
+                  AND EXISTS (SELECT 1 FROM active_bets WHERE id = ?)`,
+            )
+            .bind(leg.stake, leg.name, modeValue(simulation), id),
         ),
     ]);
+
+    if (changedRows(written[0]) === 0) {
+      return json(
+        {
+          error:
+            "You already have an active bet on this match. Settle or remove the existing bet " +
+            "before adding a new one.",
+        },
+        409,
+      );
+    }
 
     return json(
       {

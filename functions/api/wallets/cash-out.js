@@ -150,8 +150,11 @@ export async function onRequestPost({ request, env }) {
     const statements = [];
     for (const entry of withdrawals) {
       statements.push(
+        // A wallet another change already drained trips the balance CHECK: nothing applies.
         db
-          .prepare("UPDATE wallets SET balance = balance - ? WHERE id = ? AND is_simulation = ?")
+          .prepare(
+            "UPDATE wallets SET balance = round(balance - ?, 2) WHERE id = ? AND is_simulation = ?",
+          )
           .bind(entry.amount, entry.id, mode),
         db
           .prepare(

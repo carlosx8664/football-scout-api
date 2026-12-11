@@ -86,7 +86,34 @@ export function dbError(error) {
     );
   }
 
+  // A balance may never go below zero (CHECK on wallets and cash_reserve). When a debit loses a
+  // race with another change, the whole batch is rolled back, so nothing was applied.
+  if (/CHECK constraint failed: balance/i.test(message)) {
+    return json(
+      {
+        error:
+          "Not enough funds: another change used this money first, so nothing was applied. " +
+          "Reload and try again.",
+      },
+      409,
+    );
+  }
+
   return json({ error: `Could not read the ledger. Please try again. (${message})` }, 500);
+}
+
+/** Rows a statement changed, from a D1 result (`batch` returns one per statement). */
+export function changedRows(result) {
+  return Number(result?.meta?.changes ?? 0);
+}
+
+/** Answer when another request already closed this item (settled, cancelled or reversed). */
+export function alreadyClosed(label = "bet") {
+  const done = label === "capital injection" ? "reversed" : "settled or cancelled";
+  return json(
+    { error: `This ${label} was already ${done}, so nothing was changed. Reload the page.` },
+    409,
+  );
 }
 
 /** Returns the D1 binding, or null so handlers can answer 503 instead of throwing. */
