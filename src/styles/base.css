@@ -49,8 +49,7 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
   width: 100%;
 }
 
-.app-container > .top-header,
-.app-container > .simulation-banner {
+.app-container > .top-header {
   flex: 0 0 auto;
 }
 

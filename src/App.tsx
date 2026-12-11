@@ -4,10 +4,8 @@ import ArbsTable from "./components/ArbsTable";
 import Header from "./components/Header";
 import LoadingOverlay from "./components/LoadingOverlay";
 import MainFeed from "./components/MainFeed";
-import MugOwedBadge from "./components/MugOwedBadge";
 import RightSidebar from "./components/RightSidebar";
 import Sidebar from "./components/Sidebar";
-import SimulationBanner from "./components/SimulationBanner";
 import WalletsDashboard from "./components/WalletsDashboard";
 import WalletsHistory from "./components/WalletsHistory";
 import { fetchSnapshot } from "./lib/api";
@@ -18,12 +16,10 @@ const ARBS_ROUTE = /^\/arbs\/?$/;
 const WALLETS_ROUTE = /^\/wallets\/?$/;
 const WALLETS_HISTORY_ROUTE = /^\/wallets\/history\/?$/;
 
-/** Header + the simulation banner shared by every route. */
+/** Header shared by every route. */
 const Shell = ({ children }: { children: ReactNode }) => (
   <div className="app-container">
     <Header />
-    <SimulationBanner />
-    <MugOwedBadge />
     {children}
   </div>
 );

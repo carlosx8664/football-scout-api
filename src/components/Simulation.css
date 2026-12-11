@@ -43,27 +43,3 @@
 .simulation-toggle.on .simulation-toggle-thumb { transform: translateX(14px); }
 
 .simulation-toggle-label { line-height: 1; }
-
-.simulation-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 10px 24px;
-  background: var(--color-yellow);
-  color: #4a3a00;
-  font-size: 0.85rem;
-  letter-spacing: 0.04em;
-  border-bottom: 1px solid #d9b800;
-}
-.simulation-banner strong { font-weight: 800; }
-.simulation-banner-hint { font-weight: 500; opacity: 0.85; letter-spacing: 0; }
-
-@media (max-width: 900px) {
-  .simulation-banner {
-    padding: 8px 12px;
-    font-size: 0.78rem;
-    text-align: center;
-  }
-}

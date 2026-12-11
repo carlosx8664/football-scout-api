@@ -113,7 +113,7 @@ KV feed and skips the `feed-matches` upload if the new run has less than half as
 | `components/MugBetsPanel.tsx` | Tabbed mug-bet entry: **Muggy Acca** (bookie, sport — football or horse racing, stake auto-filled at 1% of that bookie's balance, odds) and **Free Bet** (free-bet leg with odds/stake/outcome, hedge leg with bookie/odds/stake/outcome, plus an outcome note like "Home Win (Free) vs X2 (Hedge)") — both log to `active_bets` |
 | `components/ArbCalculator.tsx` | Standalone stake calculator |
 | `components/NotificationBell.tsx` + `NotificationProvider.tsx` | Inbox UI + alert engine |
-| `components/PushToggle.tsx`, `SimulationToggle.tsx`, `SimulationBanner.tsx` | Small global toggles |
+| `components/PushToggle.tsx`, `SimulationToggle.tsx` | Small global toggles |
 | `components/Sidebar.tsx`, `MainFeed.tsx`, `RightSidebar.tsx`, `LeagueTable.tsx`, `BestArbBadge.tsx`, `RecycleCooldown.tsx`, `Toast.tsx` | Feed, standings, misc |
 | `components/LoadingOverlay.tsx` | Full-screen solid overlay (`message` prop) shown on first boot; fades in ≤120ms and stays static under `prefers-reduced-motion` |
 | `components/InstallPrompt.tsx` | "Install" button driven by `beforeinstallprompt`; hidden when already running standalone |
@@ -142,8 +142,7 @@ KV feed and skips the `feed-matches` upload if the new run has less than half as
 | `wallets/committed-float.js` | `GET` — free cash vs stakes parked on unsettled bets, per bookie, plus a release schedule by kickoff date |
 | `transfers.js` | `GET` — cash-flow ledger + totals |
 | `transfers/[id].js` | `DELETE` — reverses a `CAPITAL_INJECTION`: deletes the ledger row and takes the amount back out of the MOMO reserve (refused if the cash has already moved to bookies) |
-| `active-bets.js` | `GET` list · `POST` log (`kind`: arb / muggy / free; a free bet only debits the hedge; the "muggy acca per bookie today" arb gate is disabled by `MUG_GATE_ENABLED = false` — mug debt is advisory via `mug-status.js` instead) |
-| `mug-status.js` | `GET` — which funded bookies still owe today's camouflage mug bet (advisory only; never blocks an arb) |
+| `active-bets.js` | `GET` list · `POST` log (`kind`: arb / muggy / free; a free bet only debits the hedge; the "muggy acca per bookie today" arb gate is disabled by `MUG_GATE_ENABLED = false`) |
 | `active-bets/[id].js` | `DELETE` — cancel + refund both stakes + zero-profit `cancelled` history row |
 | `active-bets/[id]/settle.js` | `POST` — win / void / cash-out settlement with credits batch |
 | `history.js` | `GET` — settled arbs by date range + weekly outlay |
@@ -418,7 +417,9 @@ a fine-grained PAT.
 
 
 
-## 25. Mug Tax Badge (advisory)
+## 25. Mug Tax Badge (advisory) — removed
+
+> Removed 2026-12-11: the badge changed nothing (arbs log freely), so `MugOwedBadge`, `src/lib/mugStatus.ts` and `functions/api/mug-status.js` were deleted. The simulation-mode banner went at the same time; the header toggle still shows the mode. The notes below are kept as history.
 
 - **Behaviour change.** The daily mug-bet gate no longer blocks an arb. Grabbing a live arb comes first and the acca gets placed minutes later, so `MUG_GATE_ENABLED` stays `false` and the debt is surfaced instead of enforced. The old gate could never have enforced the new order anyway: it ran before the insert and counted any open position as coverage, so the first logged arb exempted both its bookies.
 - **New endpoint.** `GET /api/mug-status?simulation=&from=&to=` returns every funded bookie (`wallets.balance > 0`) with `muggedToday`, plus an `owed` list. A mug bet counts for the day it was logged, open (`active_bets.kind = 'muggy'`, `created_at` in window) or settled (`history.kind = 'muggy'`, `logged_at` in window, not cancelled). The window is the browser's local midnight-to-midnight pair from `localDayWindow`.
