@@ -35,7 +35,7 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Fetch odds from the 4 fast bookmakers
+      - name: Fetch odds from SportyBet, MSport and BetBoro
         run: node scripts/fetch-odds.js --days="$DAYS"
 
       - name: Restore arb history from KV

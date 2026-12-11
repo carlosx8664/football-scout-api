@@ -59,7 +59,7 @@ functions/api/active-bets.js  POST /api/active-bets - log a two-leg arb into the
 functions/api/active-bets/[id]/settle.js  POST - settle a bet, move the result to history
 functions/api/history.js      GET /api/history - settled arbs by date range + weekly outlay
 migrations/                    D1 schema + seed (wallets, active_bets, history, wallet_transfers)
-scripts/fetch-odds.js          Scrapes SportyBet / MSport / BetBoro / BoltBet into data/*.json
+scripts/fetch-odds.js          Scrapes SportyBet / MSport / BetBoro into data/*.json (BoltBet opt-in: --with-boltbet)
 scripts/fetch-betpawa.js       Playwright scrape of BetPawa, incl. kickoff parsing -> data/betpawa.json
 scripts/fetch-soccabet.js      Playwright + socket capture of Soccabet (isd.js) -> data/soccabet.json
 scripts/find-arbs.js           Cross-bookie arbitrage scanner
@@ -419,7 +419,8 @@ first vision-looking model the key lists, and the error names the model when not
 late under load) and publishes straight to KV, so the site never redeploys to update odds:
 
 1. Restore `feed-arbs-history` from KV into `data/arbs-history.json`
-2. `node scripts/fetch-odds.js` → `data/sportybet.json`, `data/msport.json`, `data/betboro.json`, `data/boltbet.json`
+2. `node scripts/fetch-odds.js` → `data/sportybet.json`, `data/msport.json`, `data/betboro.json` (BoltBet is off by
+   default; `--with-boltbet` turns it back on, see the note at the top of the script)
 3. `node scripts/fetch-betpawa.js` → `data/betpawa.json` (Playwright; real kickoffs parsed from the card)
 4. `node scripts/fetch-soccabet.js` → `data/soccabet.json` (Playwright + socket; `continue-on-error` so a bad capture keeps the last snapshot)
 5. `node scripts/find-arbs.js --alert-min=1.5` → `public/arbs.json` (with `arbs` + `history`) and `data/arbs-history.json`
@@ -431,6 +432,16 @@ Alerts: `find-arbs.js` only messages Telegram for arbs graded above the alert fl
 `arbs.json` but is suppressed from the phone; `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` come from
 repository secrets on that step. Kickoffs in the message are rendered with
 `Intl.DateTimeFormat`, so they follow the reader's timezone.
+
+**Reminders until logged.** An arb that stays open is re-sent on every run (about every 15
+minutes), marked `🔁 STILL OPEN — first alerted HH:MM` on Telegram and `🔁 Still open:` on push,
+until a bet on that match is logged on the dashboard in either REAL or SIMULATION mode. Each run
+reads the match ids (`sr_event_id`, falling back to the event name) of `active_bets` from D1 over
+the Cloudflare REST API with `CF_ACCOUNT_ID` / `CF_API_TOKEN`; the token needs **D1 Read**. The
+database id comes from `wrangler.jsonc` (override with `CF_D1_DATABASE_ID`). If the ledger cannot
+be read, reminders carry on rather than going quiet. A run within 10 minutes of the last send
+(a manual re-run) does not repeat it. The alert times are saved in `data/arbs-history.json` after
+the alerts go out, so the next run knows what was sent.
 
 ### Phone notifications (Web Push)
 
@@ -469,8 +480,8 @@ Behaviour worth knowing:
 - **Every arb gets its own notification**, tagged with the arb key so a re-alert replaces the
   earlier ping instead of stacking. At most 5 per run (`PUSH_MAX_PER_RUN`), highest profit first.
 - **Endpoints the push service reports as gone (404/410) are deleted from KV** on the spot.
-- **Telegram and push are independent**: either can record the alert for de-duplication, and a
-  failure in one never silences the other.
+- **Telegram and push are independent**: either can record the alert, and a failure in one never
+  silences the other. Both follow the same reminder rule (see "Reminders until logged" above).
 - **A materially better re-sighting is never de-duplicated**: if an arb already alerted comes back
   at least 2 profit points higher (5% → 8%), the alert goes out again immediately, prefixed
   `🔥 URGENT:` on Telegram with the old and new percentage.

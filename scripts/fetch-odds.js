@@ -1,9 +1,21 @@
 // scripts/fetch-odds.js
-// Downloads the next 48h of football fixtures + odds from SportyBet, MSport, BetBoro and BoltBet
-// into data/sportybet.json, data/msport.json, data/betboro.json, and data/boltbet.json.
+// Downloads football fixtures + odds from SportyBet, MSport and BetBoro into data/sportybet.json,
+// data/msport.json and data/betboro.json. BoltBet is off by default (data/boltbet.json).
 //
-//   node scripts/fetch-odds.js                 all four bookies
+//   node scripts/fetch-odds.js                 SportyBet, MSport and BetBoro
+//   node scripts/fetch-odds.js --with-boltbet  the three plus BoltBet
 //   node scripts/fetch-odds.js --only=boltbet  just one (sportybet | msport | betboro | boltbet)
+//
+// BoltBet was switched off in December 2026: no account there, its slips cannot be autofilled, and
+// a complete fetch would add a minute or more to every run. Notes for reviving it:
+// - The events API moved to .../distributor/api/cacheable-public/organizations/<org>/events
+//   (the old .../distributor/api/organizations/... path returns 404). Same query parameters.
+// - cursor.limit is capped at 100 ("invalid limit" above that) and no paging parameter was found,
+//   so the 4 x 100 chunks below miss most fixtures; page by moving filter.closesAt.from forward
+//   to the last event's closesAt and dedupe on fixture.uuid.
+// - view=full is about 21 MB per 100 events; strip unused markets before saving.
+// - find-arbs.js must read team names from the translations entry with type 'team' (no longer
+//   always the first) and fall back to fixture.closesAt for kickoff (metadata.startedAt is gone).
 //   node scripts/fetch-odds.js --betboro-comps=403,84,526   only those BetBoro competitions
 
 import fs from 'fs';
@@ -777,6 +789,8 @@ async function fetchAllBoltBet() {
 // ============================================================================
 const ONLY = opt('only', 'all');
 const want = (name) => ONLY === 'all' || ONLY === name;
+/** BoltBet is opt-in: see the note at the top of this file. */
+const WITH_BOLTBET = process.argv.includes('--with-boltbet');
 
 async function run() {
   const outputDir = path.join(__dirname, '..', 'data');
@@ -874,7 +888,7 @@ async function run() {
     }
   }
 
-  if (want('boltbet')) {
+  if (want('boltbet') && (ONLY === 'boltbet' || WITH_BOLTBET)) {
     try {
       console.log('🚀 Fetching BoltBet...');
       const bb = await fetchAllBoltBet();

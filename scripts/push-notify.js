@@ -147,7 +147,8 @@ function notificationContent(arb) {
   return {
     // Doubles as the notification `tag`, so a re-alert replaces the earlier ping.
     key: arbDeepLinkKey(arb),
-    title: `🚨 ${Number(arb.profitPct).toFixed(2)}% arbitrage`,
+    // find-arbs.js sets `reminder` on an arb that is still open and not yet logged.
+    title: `${arb.reminder ? '🔁 Still open:' : '🚨'} ${Number(arb.profitPct).toFixed(2)}% arbitrage`,
     body: `${arb.home} vs ${arb.away}\n${legLine}`,
     icon: '/favicon.png',
     badge: '/favicon.png',

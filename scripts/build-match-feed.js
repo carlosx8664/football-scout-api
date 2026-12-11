@@ -430,7 +430,9 @@ async function attachBoltBetIds(matches, log) {
   try {
     json = JSON.parse(await readFile("data/boltbet.json", "utf8"));
   } catch (error) {
-    log(`::warning::Skipping BoltBet fixture links: ${error.message}`);
+    // BoltBet is off by default (scripts/fetch-odds.js), so a missing file is the normal case.
+    if (error?.code === "ENOENT") log("BoltBet not fetched; skipping its fixture links.");
+    else log(`::warning::Skipping BoltBet fixture links: ${error.message}`);
     return;
   }
 

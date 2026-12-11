@@ -32,6 +32,8 @@ const BOLTBET_FILE = path.join(DATA_DIR, `boltbet${FILE_SUFFIX}.json`);
 const OUT_FILE = path.resolve(__dirname, '..', 'public', opt('out', `arbs${FILE_SUFFIX}.json`));
 
 const HISTORY_FILE = path.resolve(DATA_DIR, opt('history', 'arbs-history.json'));
+/** BoltBet is off by default; `--with-boltbet` reads data/boltbet.json again. */
+const WITH_BOLTBET = argv.includes('--with-boltbet');
 /** Set when the early KV publish did not happen, so the workflow re-uploads `feed-arbs` once. */
 const KV_PENDING_MARKER = path.join(DATA_DIR, '.arbs-kv-pending');
 
@@ -102,11 +104,15 @@ const num = (x) => {
 // ============================================================================
 // Telegram Alert
 // ============================================================================
-const ALERT_DEDUP_MS = 15 * 60_000;
-const ALERT_PROFIT_DELTA = 0.5;
 /**
- * Profit gain (in points) that overrides the dedupe window entirely: 5% -> 8% is a different,
- * far more valuable opportunity than the one already sent and must not be suppressed.
+ * An open arb is re-sent on every run (about every 15 minutes) as a reminder until a bet on that
+ * match is logged on the dashboard. This gap only stops a manual re-run moments after a scheduled
+ * one from sending the same reminder twice; it is well under the 15-minute cadence.
+ */
+const REMINDER_MIN_GAP_MS = 10 * 60_000;
+/**
+ * Profit gain (in points) over the last alert that marks a reminder as an urgent upgrade, and that
+ * also overrides the minimum gap: 5% -> 8% is a far more valuable opportunity than the one sent.
  */
 const ALERT_HIGH_VALUE_JUMP = 2;
 /** Phone pings are only for arbs worth acting on; anything thinner is logged, not sent. */
@@ -204,7 +210,19 @@ const money = (value, decimals) =>
     maximumFractionDigits: decimals,
   });
 
-function formatAlert(arb, upgradedFrom = null) {
+/** "17:02" in the reader's own timezone, for "first alerted" on reminders. */
+const CLOCK_FORMAT = new Intl.DateTimeFormat(undefined, {
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+function formatClock(iso) {
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? CLOCK_FORMAT.format(new Date(ms)) : 'earlier';
+}
+
+function formatAlert(arb, upgradedFrom = null, remindedSince = null) {
   const { hedge, sharp } = executionOrder(arb);
   const { grade, hint } = gradeArb(arb);
   const total =
@@ -244,6 +262,10 @@ function formatAlert(arb, upgradedFrom = null) {
       ? null
       : `🔥 URGENT: profit is now ${arb.profitPct.toFixed(2)}% ` +
         `(was ${Number(upgradedFrom).toFixed(2)}% when last sent) — act on this price.`,
+    upgradedFrom === null && remindedSince
+      ? `🔁 STILL OPEN — first alerted ${formatClock(remindedSince)}. ` +
+        'Log it on Oddtor to stop reminders.'
+      : null,
     `🚨 Found Arb: ${arb.home} vs ${arb.away} (${arb.profitPct.toFixed(2)}%)`,
     `League: ${arb.tournament ?? 'Unknown'}`,
     '',
@@ -290,7 +312,10 @@ function highValueJump(arb, previousByKey) {
   return arb.profitPct - lastProfit >= ALERT_HIGH_VALUE_JUMP ? lastProfit : null;
 }
 
-/** True unless this event+market was already alerted recently with effectively the same profit. */
+/**
+ * True for a new arb, and for an open one on every run as a reminder. Only a send moments ago
+ * (a manual re-run) is held back, unless the profit has jumped since.
+ */
 function shouldAlert(arb, previousByKey, nowMs) {
   if (highValueJump(arb, previousByKey) !== null) return true;
 
@@ -298,12 +323,7 @@ function shouldAlert(arb, previousByKey, nowMs) {
   if (!prior?.alertedAt) return true;
 
   const lastAt = Date.parse(prior.alertedAt);
-  if (!Number.isFinite(lastAt) || nowMs - lastAt >= ALERT_DEDUP_MS) return true;
-
-  const lastProfit = Number(prior.alertedProfitPct);
-  if (!Number.isFinite(lastProfit)) return true;
-
-  return Math.abs(arb.profitPct - lastProfit) >= ALERT_PROFIT_DELTA;
+  return !Number.isFinite(lastAt) || nowMs - lastAt >= REMINDER_MIN_GAP_MS;
 }
 
 /**
@@ -316,35 +336,135 @@ function isAlertable(arb) {
   return Number(arb.profitPct) >= MIN_ALERT_PROFIT;
 }
 
+/** Lower-cased "home vs away", the prefix the dashboard uses for a logged arb's event name. */
+const matchLabel = (arb) => `${arb.home} vs ${arb.away}`.trim().toLowerCase();
+
 /**
- * The arbs that should ping the phone on this run: alertable, and not already alerted within
- * the dedupe window. Shared by the Telegram and web-push channels so the two never disagree
- * about what counts as a new opportunity.
+ * True when a bet on this arb's match is already in the ledger (REAL or SIMULATION). The
+ * dashboard allows one position per match, so a logged bet silences every market of it.
  */
-function pendingAlerts(arbs, previous = [], nowMs = Date.now()) {
-  const alertable = arbs.filter(isAlertable);
-  const previousByKey = new Map(previous.map((row) => [row.key ?? historyKey(row), row]));
-  const pending = alertable.filter((arb) => shouldAlert(arb, previousByKey, nowMs));
-
-  // arbs that only made it through because of the high-value bypass, mapped to the profit we
-  // alerted last time, so the channel can mark the message as urgent.
-  const upgrades = new Map();
-  for (const arb of pending) {
-    const previousProfit = highValueJump(arb, previousByKey);
-    if (previousProfit !== null) upgrades.set(arb, previousProfit);
-  }
-
-  return { alertable, pending, upgrades, suppressed: arbs.length - alertable.length };
+function isLogged(arb, logged) {
+  if (!logged) return false;
+  if (arb.eventId && logged.eventIds.has(arb.eventId)) return true;
+  const label = matchLabel(arb);
+  return logged.eventNames.some(
+    (name) => name === label || name.startsWith(`${label} —`) || name.startsWith(`${label} -`),
+  );
 }
 
-async function sendTelegramAlert(arbs, previous = [], nowMs = Date.now()) {
+/** Cloudflare D1 id of the ledger: CF_D1_DATABASE_ID, else the one in wrangler.jsonc. */
+function ledgerDatabaseId() {
+  const fromEnv = process.env.CF_D1_DATABASE_ID?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const config = fs.readFileSync(path.resolve(__dirname, '..', 'wrangler.jsonc'), 'utf8');
+    return config.match(/"database_id"\s*:\s*"([0-9a-f-]{36})"/i)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The matches that already have an active bet, read from the ledger (both modes). Returns null
+ * when the ledger cannot be read, and the caller then keeps reminding: a glitch must never
+ * silence a live arb.
+ */
+async function loadLoggedBets() {
+  const account = process.env.CF_ACCOUNT_ID?.trim();
+  const token = process.env.CF_API_TOKEN?.trim();
+  const database = ledgerDatabaseId();
+  if (!account || !token || !database) {
+    console.log('🔔 Reminders: ledger not configured; every open arb keeps reminding.');
+    return null;
+  }
+
+  try {
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${database}/query`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sql: 'SELECT DISTINCT sr_event_id AS event_id, lower(trim(event_name)) AS event_name FROM active_bets',
+        }),
+      },
+    );
+    const payload = await response.json().catch(() => null);
+    const rows = payload?.result?.[0]?.results;
+    if (!response.ok || payload?.success === false || !Array.isArray(rows)) {
+      console.warn(`⚠️  Reminders: could not read the ledger (HTTP ${response.status}); reminders continue.`);
+      return null;
+    }
+    const logged = {
+      eventIds: new Set(rows.map((row) => row.event_id).filter(Boolean)),
+      eventNames: rows.map((row) => String(row.event_name ?? '')).filter(Boolean),
+    };
+    console.log(`🔔 Reminders: ${rows.length} active bet(s) in the ledger.`);
+    return logged;
+  } catch (error) {
+    console.warn(`⚠️  Reminders: could not read the ledger (${error?.message || error}); reminders continue.`);
+    return null;
+  }
+}
+
+/**
+ * Decides once per run which arbs ping the phone, shared by Telegram and web push so the two
+ * channels never disagree:
+ * - new arbs alert;
+ * - an arb already alerted is re-sent as a reminder on every run while it stays open;
+ * - a profit jump of ALERT_HIGH_VALUE_JUMP or more is sent as an urgent upgrade;
+ * - an arb whose match has a bet logged on the dashboard goes quiet.
+ */
+function planAlerts(arbs, previous = [], nowMs = Date.now(), logged = null) {
+  const alertable = arbs.filter(isAlertable);
+  const previousByKey = new Map(previous.map((row) => [row.key ?? historyKey(row), row]));
+  const silenced = alertable.filter((arb) => isLogged(arb, logged));
+  const pending = alertable.filter(
+    (arb) => !silenced.includes(arb) && shouldAlert(arb, previousByKey, nowMs),
+  );
+
+  const upgrades = new Map();
+  const reminders = new Map();
+  const firstAlerted = new Map();
+  for (const arb of pending) {
+    const prior = previousByKey.get(historyKey(arb));
+    const first = prior?.firstAlertedAt ?? prior?.alertedAt ?? null;
+    firstAlerted.set(arb, first);
+    const previousProfit = highValueJump(arb, previousByKey);
+    if (previousProfit !== null) upgrades.set(arb, previousProfit);
+    else if (first) reminders.set(arb, first);
+  }
+
+  return {
+    alertable,
+    pending,
+    upgrades,
+    reminders,
+    firstAlerted,
+    silenced,
+    suppressed: arbs.length - alertable.length,
+  };
+}
+
+/** Records a delivered alert on the arb; mergeHistory() then carries it into the history file. */
+function markAlerted(arb, plan, nowMs) {
+  const now = new Date(nowMs).toISOString();
+  arb.alertedAt = now;
+  arb.alertedProfitPct = arb.profitPct;
+  arb.firstAlertedAt = plan.firstAlerted.get(arb) ?? now;
+}
+
+async function sendTelegramAlert(plan, nowMs = Date.now()) {
   // Low-value / flagged arbs stay in arbs.json but never reach the phone.
-  const { pending, upgrades, suppressed } = pendingAlerts(arbs, previous, nowMs);
+  const { pending, upgrades, reminders, suppressed, silenced } = plan;
   if (suppressed > 0) {
     console.log(
       `🔕 Telegram: ${suppressed} low-confidence arb(s) suppressed ` +
         `(profit < ${MIN_ALERT_PROFIT}% or flagged palpable/low-value).`,
     );
+  }
+  if (silenced.length > 0) {
+    console.log(`🔕 Alerts: ${silenced.length} arb(s) already logged on the dashboard; not reminding.`);
   }
 
   const token = process.env.TELEGRAM_TOKEN;
@@ -352,18 +472,18 @@ async function sendTelegramAlert(arbs, previous = [], nowMs = Date.now()) {
 
   if (!token || !chatId) return;
   if (pending.length === 0) {
-    console.log('No new alerts: every arb was already sent in the last 15 minutes.');
+    console.log('No alerts to send this run.');
     return;
   }
 
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
   for (const arb of pending) {
-    // Set when this arb is a far better version of one already alerted: it bypassed dedupe.
     const upgradedFrom = upgrades.get(arb) ?? null;
+    const remindedSince = reminders.get(arb) ?? null;
     if (upgradedFrom !== null) {
       console.log(
         `🔥 Telegram: high-value upgrade on ${arb.home} vs ${arb.away} ` +
-          `(${Number(upgradedFrom).toFixed(2)}% → ${arb.profitPct}%); bypassing dedupe.`,
+          `(${Number(upgradedFrom).toFixed(2)}% → ${arb.profitPct}%).`,
       );
     }
 
@@ -373,7 +493,7 @@ async function sendTelegramAlert(arbs, previous = [], nowMs = Date.now()) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chat_id: chatId,
-          text: formatAlert(arb, upgradedFrom),
+          text: formatAlert(arb, upgradedFrom, remindedSince),
           disable_web_page_preview: true,
         }),
       });
@@ -381,10 +501,9 @@ async function sendTelegramAlert(arbs, previous = [], nowMs = Date.now()) {
         console.error('Telegram API rejected the message:', await res.text());
         continue;
       }
-      // Remembered in the history row so the next run can dedupe.
-      arb.alertedAt = new Date(nowMs).toISOString();
-      arb.alertedProfitPct = arb.profitPct;
-      console.log(`✈️ Telegram alert sent: ${arb.home} vs ${arb.away} (${arb.profitPct}%)`);
+      markAlerted(arb, plan, nowMs);
+      const kind = upgradedFrom !== null ? 'upgrade' : remindedSince ? 'reminder' : 'alert';
+      console.log(`✈️ Telegram ${kind} sent: ${arb.home} vs ${arb.away} (${arb.profitPct}%)`);
     } catch (err) {
       console.error('Failed to send Telegram alert:', err.message);
     }
@@ -392,25 +511,25 @@ async function sendTelegramAlert(arbs, previous = [], nowMs = Date.now()) {
 }
 
 /**
- * Wakes each subscribed browser for the arbs that are new this run. Tapping the notification
- * opens `/arbs?arb=<key>`, which the arbs page scrolls to and highlights.
- *
- * Independent of Telegram on purpose: either channel alone is enough to record the alert, and
- * a failure in one must not silence the other.
+ * Wakes each subscribed browser for the same arbs as Telegram. Independent of Telegram on
+ * purpose: either channel alone is enough to record the alert.
  */
-async function sendPushAlert(arbs, previous = [], nowMs = Date.now()) {
-  const { pending } = pendingAlerts(arbs, previous, nowMs);
+async function sendPushAlert(plan, nowMs = Date.now()) {
+  const { pending, reminders, upgrades } = plan;
   if (pending.length === 0) return;
+
+  for (const arb of pending) {
+    // Read by push-notify.js to label the notification; not part of arbs.json.
+    arb.reminder = reminders.has(arb) && !upgrades.has(arb);
+  }
 
   try {
     const { deliveredArbs } = await sendPushAlerts(pending);
-    for (const arb of deliveredArbs) {
-      // Recorded in the history row so the next run can dedupe even with no Telegram token.
-      arb.alertedAt = new Date(nowMs).toISOString();
-      arb.alertedProfitPct = arb.profitPct;
-    }
+    for (const arb of deliveredArbs) markAlerted(arb, plan, nowMs);
   } catch (err) {
     console.error('Failed to send push alerts:', err.message);
+  } finally {
+    for (const arb of pending) delete arb.reminder;
   }
 }
 
@@ -1269,6 +1388,7 @@ function mergeHistory(previous, arbs, nowMs) {
       finalProfitPct: prior?.finalProfitPct ?? null,
       alertedAt: arb.alertedAt ?? prior?.alertedAt ?? null,
       alertedProfitPct: arb.alertedProfitPct ?? prior?.alertedProfitPct ?? null,
+      firstAlertedAt: arb.firstAlertedAt ?? prior?.firstAlertedAt ?? null,
       legs,
     });
   }
@@ -1301,13 +1421,15 @@ async function main() {
   const sporty = loadBookie(SPORTY_FILE, SPORTY);
   const msport = loadBookie(MSPORT_FILE, MSPORT);
   const betboro = loadBetBoro(BETBORO_FILE);
-  const boltbet = loadBoltBet(BOLTBET_FILE);
+  // BoltBet is opt-in (see scripts/fetch-odds.js): a stale local data/boltbet.json must not
+  // produce arbs against prices that are no longer fetched.
+  const boltbet = WITH_BOLTBET ? loadBoltBet(BOLTBET_FILE) : null;
 
   const sources = [
     { name: SPORTY, book: sporty },
     { name: MSPORT, book: msport },
     { name: BETBORO, book: betboro },
-    { name: BOLTBET, book: boltbet },
+    ...(boltbet ? [{ name: BOLTBET, book: boltbet }] : []),
   ];
 
   for (const { name, book } of sources) {
@@ -1623,9 +1745,15 @@ async function main() {
 
   // Site + extension first: the feed is live in KV before the phone pings.
   await publishArbsToKv();
-  await sendTelegramAlert(arbs, previousHistory, nowMs);
-  // Same gates, separate channel: the phone ping is what opens the arb card.
-  await sendPushAlert(arbs, previousHistory, nowMs);
+  const plan = planAlerts(arbs, previousHistory, nowMs, await loadLoggedBets());
+  await sendTelegramAlert(plan, nowMs);
+  // Same plan, separate channel: the phone ping is what opens the arb card.
+  await sendPushAlert(plan, nowMs);
+
+  // The history written above predates the alerts. Rebuild it now that the sent arbs carry
+  // alertedAt, so the next run knows what was already sent (the workflow uploads this file).
+  const alertedHistory = mergeHistory(previousHistory, arbs, nowMs);
+  fs.writeFileSync(HISTORY_FILE, JSON.stringify({ history: alertedHistory }, null, 2));
 
   const started = history.filter((row) => nowMs >= row.kickoff).length;
   console.log(`\nWrote ${OUT_FILE}`);
