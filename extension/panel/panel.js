@@ -925,10 +925,14 @@ function builderRow(entry) {
       node('span', { class: 'bb-teams', text: `${home} vs ${away}` }),
       node('span', { class: 'bb-odds', text: Number.isFinite(odds) ? odds.toFixed(2) : '—' }),
     ]),
-    node('div', {
-      class: 'bb-pick',
-      text: `${entry.leg?.market || 'Selection'} · ${entry.leg?.selection || ''}`,
-    }),
+    // The scanner's raw market/selection ("to beat · Arsenal") only matters when SportyBet can't
+    // say in its own words what the pick books.
+    entry.sportybet?.label
+      ? null
+      : node('div', {
+          class: 'bb-pick',
+          text: `${entry.leg?.market || 'Selection'} · ${entry.leg?.selection || ''}`,
+        }),
     sporty?.element ?? null,
     node('div', { class: 'muted bb-meta' }, [
       `${entry.leg?.leagueHint || entry.match?.league?.name || 'Feed fixture'} · `,
