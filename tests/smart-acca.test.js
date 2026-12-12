@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 
 import { onRequestPost } from "../functions/api/smart-acca.js";
+import { snapshot } from "../workers/smart-acca-daily/src/index.js";
+import { loadLegs } from "../shared/smart-acca-legs.js";
+import { createD1 } from "./helpers/fake-d1.js";
 import {
   buildAcca,
   consensus1x2,
@@ -336,5 +339,54 @@ describe("SmartACCA endpoint", () => {
   it("writes nothing to KV while building a slip", async () => {
     await refresh();
     assert.deepEqual(kvPuts, []);
+  });
+});
+
+describe("daily Past picks snapshot", () => {
+  it("returns the whole shortlist with each pick's place in the slip", async () => {
+    const { body } = await refresh();
+    assert.ok(body.shortlist.length >= body.matches.length);
+    const picks = body.shortlist.filter((leg) => leg.pickRank !== null).sort((a, b) => a.pickRank - b.pickRank);
+    assert.deepEqual(
+      picks.map((leg) => leg.booking),
+      body.matches.map((match) => match.booking),
+      "pickRank follows the slip's order",
+    );
+    const arsenal = body.shortlist.find((leg) => leg.home === "Arsenal" && leg.booking.marketId === "1");
+    assert.equal(arsenal.label, "Arsenal to win");
+    assert.ok(arsenal.chance > 0.68 && arsenal.chance < 0.69, "unrounded 0-1 chance");
+    assert.equal(arsenal.keep, true);
+    assert.equal(arsenal.reason, "Arsenal looks fine");
+  });
+
+  it("the Worker saves the morning's shortlist to D1 without touching KV", async () => {
+    const db = createD1();
+    const env = { SMART_ACCA_GROQ_API_KEY: "test-key", FOOTBALL_DATA: makeKv(), DB: db };
+    const result = await snapshot(env, DAY);
+    assert.equal(result.legs, 4);
+    assert.ok(result.stored >= 4);
+
+    const rows = await loadLegs(db, DAY);
+    assert.equal(rows.length, result.stored);
+    assert.deepEqual(
+      rows.filter((row) => row.pick_rank !== null).map((row) => row.pick_rank).sort(),
+      [1, 2, 3, 4],
+    );
+    assert.ok(rows.every((row) => row.result === null), "nothing graded before kickoff");
+    assert.deepEqual(kvPuts, []);
+
+    // A second run the same morning updates the rows instead of duplicating them.
+    await snapshot(env, DAY);
+    assert.equal((await loadLegs(db, DAY)).length, result.stored);
+  });
+
+  it("falls back to a shorter slip when too few fixtures are left", async () => {
+    kvStore[`smart-acca-used-${DAY}`] = JSON.stringify({ keys: ["Arsenal|Brentford|1X2"] });
+    const db = createD1();
+    const result = await snapshot(
+      { SMART_ACCA_GROQ_API_KEY: "test-key", FOOTBALL_DATA: makeKv(), DB: db },
+      DAY,
+    );
+    assert.equal(result.legs, 3);
   });
 });

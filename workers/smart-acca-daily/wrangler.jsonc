@@ -1,0 +1,38 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "oddtor-smart-acca-daily",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-19",
+  // Cron-only: no public workers.dev URL or Version/Preview URLs. It runs SmartACCA in-process
+  // with its own bindings, so it never calls the Access-protected /api.
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true
+  },
+  "triggers": {
+    // Once a day each, never more often (the free plan's request and KV budgets are shared):
+    //   06:30 UTC  grade yesterday's finished legs from SportyBet's final scores
+    //   07:00 UTC  save this morning's SmartACCA shortlist
+    // Separate runs so each stays inside 50 outbound requests.
+    "crons": ["30 6 * * *", "0 7 * * *"]
+  },
+  // Same namespace and database as the Pages project.
+  "kv_namespaces": [
+    {
+      "binding": "FOOTBALL_DATA",
+      "id": "dbf948e365cd4d95ba73cebf4bb35a0a"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "football-scout-db",
+      "database_id": "020ff25b-1e9e-4f5b-9981-c9a86e5f7b32"
+    }
+  ]
+  // Secrets (set with `wrangler secret put <NAME> --config workers/smart-acca-daily/wrangler.jsonc`):
+  //   SMART_ACCA_GROQ_API_KEY   required, same value as on the Pages project
+  //   FOOTBALL_DATA_ORG_TOKEN   optional, league tables for Groq's review (as on Pages)
+  // Optional variable: SMART_ACCA_GROQ_MODEL (as on Pages).
+}

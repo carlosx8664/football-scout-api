@@ -2,6 +2,7 @@ import { toBetBoroSelections } from "../../shared/betslip-betboro.js";
 import { loadEventOdds, priceKey } from "../../shared/sportybet-prices.js";
 import {
   buildLinks,
+  describeBooking,
   matchBetslipLegs,
   selectionSide,
   teamSimilarity,
@@ -1032,6 +1033,22 @@ export async function onRequestPost({ request, env }) {
       analyzedCount: unused.length,
       shortlistCount: shortlisted.length,
       usedCount: used.size,
+      // Every leg considered, strongest first, for the daily "Past picks" snapshot. `chance` is
+      // unrounded (0-1); `pickRank` is the leg's place in this slip, if any.
+      shortlist: shortlisted.map((candidate, index) => ({
+        rank: index + 1,
+        pickRank: legs.indexOf(candidate) >= 0 ? legs.indexOf(candidate) + 1 : null,
+        booking: candidate.booking,
+        home: candidate.home,
+        away: candidate.away,
+        league: candidate.league,
+        label: describeBooking(candidate.booking, candidate.feedMatch) ?? candidate.selection,
+        chance: candidate.probability,
+        odds: candidate.odds,
+        kickoffAt: candidate.kickoffAt,
+        keep: reviews ? reviews.get(candidate.id)?.keep !== false : null,
+        reason: reviews?.get(candidate.id)?.reason ?? null,
+      })),
       matches: legs.map((leg) => ({
         // What the extension clicks on BetBoro's fixture page (no booking API there), or null
         // when BetBoro has no link or market for this leg.

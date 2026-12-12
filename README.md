@@ -45,6 +45,7 @@ shared/betslip-match.js        Resolves extracted betslip legs against the match
 shared/wallets.js              Mode-scoped wallet + liquidity queries for the wallet Functions
 .github/workflows/odds-refresh.yml  Scrape odds, build feeds, publish to KV
 workers/dispatch-trigger/      Cloudflare Cron Worker that dispatches the workflow every 15 min
+workers/smart-acca-daily/      Cron Worker: saves SmartACCA's morning picks and grades them (Past picks)
 functions/api/matches.js       GET /api/matches - KV feed-matches (odds refresh output)
 functions/api/arbs.js          GET /api/arbs - KV feed-arbs (arbitrage output)
 functions/api/analysis.js      GET /api/analysis - on-demand DeepSeek preview with live search + odds comparison
@@ -532,6 +533,30 @@ cd ../.. && npm run worker:deploy
   never be duplicated. Its `concurrency` group still guards against overlap.
 - Secrets stay in Cloudflare; nothing is shared with a third-party scheduler.
 - The `GH_DISPATCH_TOKEN` has no expiry, so rotate it manually if it is ever exposed.
+
+### SmartACCA Past picks: daily Worker
+
+`workers/smart-acca-daily/` saves SmartACCA's shortlist every morning and grades the legs from
+SportyBet's final scores, so the extension's **Past picks** fills up on days nobody bets or opens
+the panel. It runs SmartACCA in-process with its own D1/KV bindings, so it never calls the
+Access-protected `/api` and needs no service token.
+
+```bash
+# Once: the table (production D1)
+npx wrangler d1 migrations apply football-scout-db --remote
+
+# Same Groq key as the Pages project (required); football-data.org token is optional
+npx wrangler secret put SMART_ACCA_GROQ_API_KEY --config workers/smart-acca-daily/wrangler.jsonc
+npx wrangler secret put FOOTBALL_DATA_ORG_TOKEN --config workers/smart-acca-daily/wrangler.jsonc
+
+npm run worker:acca:deploy
+```
+
+- Two Cron Triggers, once a day each (UTC): `30 6 * * *` grades finished legs (up to 40 SportyBet
+  lookups) and `0 7 * * *` saves the morning's shortlist. Separate runs keep each inside 50
+  outbound requests. With `dispatch-trigger`'s one cron that is 3 of the free plan's 5.
+- No KV writes and no public URL (`workers_dev: false`, `preview_urls: false`).
+- Predictions only: it never touches wallets, bets or History.
 
 ## Autobet Deployment
 

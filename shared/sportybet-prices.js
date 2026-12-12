@@ -62,3 +62,24 @@ export async function loadEventOdds(eventIds) {
   return prices;
 }
 
+/**
+ * SportyBet's event record, which keeps the final score after full time:
+ * `{ matchStatus: "Ended", status: 4, setScore: "1:3", gameScore: ["0:3", "1:0"], ... }`.
+ * Null when SportyBet does not answer.
+ *
+ * @param {string} eventId e.g. "sr:match:72513374"
+ * @returns {Promise<object | null>}
+ */
+export async function fetchSportyBetEvent(eventId) {
+  try {
+    const response = await fetch(
+      `${SPORTYBET_EVENT_URL}?eventId=${encodeURIComponent(eventId)}&productId=3`,
+      { headers: EVENT_HEADERS, signal: AbortSignal.timeout(12_000) },
+    );
+    if (!response.ok) return null;
+    const body = await response.json().catch(() => null);
+    return body?.data && typeof body.data === "object" ? body.data : null;
+  } catch {
+    return null;
+  }
+}

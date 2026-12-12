@@ -362,6 +362,21 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .smart-acca-pick + .smart-acca-pick { margin-top: 6px; }
 .smart-acca-note { font-size: 11px; line-height: 1.35; }
 .smart-acca-record { margin-top: 2px; }
+.smart-acca-past { margin-top: 2px; }
+.smart-acca-past > summary { cursor: pointer; font-weight: 600; font-size: 12px; }
+.past-totals { font-size: 12px; margin: 6px 0; display: grid; gap: 2px; }
+.past-day { border-left: 3px solid var(--muted); padding: 4px 0 4px 8px; margin-top: 8px; }
+.past-day-head { font-weight: 600; font-size: 12px; }
+.past-leg { display: flex; gap: 6px; font-size: 12px; align-items: baseline; }
+.past-leg-mark { flex: 0 0 14px; font-weight: 700; }
+.past-leg-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.past-leg-meta { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.past-slips { font-size: 12px; margin-top: 4px; display: grid; gap: 1px; font-variant-numeric: tabular-nums; }
+.past-won { color: var(--good-text); }
+.past-lost { color: var(--bad-text); }
+.past-bands { width: 100%; font-size: 12px; border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.past-bands th, .past-bands td { text-align: left; padding: 2px 4px; }
+.past-bands th { font-weight: 600; }
 .smart-acca-confidence {
   display: flex;
   align-items: center;

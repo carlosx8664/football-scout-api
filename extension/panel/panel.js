@@ -36,6 +36,8 @@ const ui = {
   smartAccaBetboroBtn: $('smartAccaBetboroBtn'),
   smartAccaBetboroOdds: $('smartAccaBetboroOdds'),
   smartAccaRecord: $('smartAccaRecord'),
+  smartAccaPast: $('smartAccaPast'),
+  smartAccaPastResult: $('smartAccaPastResult'),
   builderProgress: $('builderProgress'),
   setup: $('setup'),
   apiBaseInput: $('apiBaseInput'),
@@ -1317,6 +1319,112 @@ async function recordSmartAccaSlip(activeBetId, simulation, legs) {
   }
 }
 
+const PAST_MARK = { won: '✔', lost: '✘', void: '–', ungraded: '?' };
+const SLIP_NAME = { 2: 'Double', 3: 'Treble', 4: '4-fold' };
+
+function pastMoney(value) {
+  const amount = Number(value) || 0;
+  return `${amount < 0 ? '−' : '+'}GHS ${Math.abs(amount).toFixed(2)}`;
+}
+
+function pastDayLabel(day) {
+  const date = new Date(`${day}T12:00:00Z`);
+  return Number.isNaN(date.getTime())
+    ? day
+    : date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+}
+
+function pastLegRow(leg) {
+  const mark = PAST_MARK[leg.result] ?? '·';
+  const tone = leg.result === 'won' ? 'past-won' : leg.result === 'lost' ? 'past-lost' : 'muted';
+  const outcome = leg.result
+    ? `${leg.result === 'ungraded' ? 'not graded' : leg.result}${leg.score ? ` ${leg.score}` : ''}`
+    : 'to play';
+  return node('div', { class: 'past-leg' }, [
+    node('span', { class: `past-leg-mark ${tone}`, text: mark }),
+    node('span', { class: 'past-leg-text' }, [
+      node('b', { text: leg.label }),
+      node('span', { class: 'muted', text: ` · ${leg.home} v ${leg.away}` }),
+    ]),
+    node('span', {
+      class: `past-leg-meta ${tone}`,
+      text: `${leg.probability}% @${Number(leg.odds).toFixed(2)} · ${outcome}`,
+    }),
+  ]);
+}
+
+function pastSlipRow(slip) {
+  const tone = slip.result === 'won' ? 'past-won' : slip.result === 'lost' ? 'past-lost' : 'muted';
+  const money = slip.result === 'pending' ? 'still playing' : slip.result === 'void' ? 'void' : pastMoney(slip.profit);
+  return node('div', { class: tone, text: `${SLIP_NAME[slip.size]} @${Number(slip.odds).toFixed(2)} · ${slip.result.toUpperCase()} · ${money}` });
+}
+
+function renderSmartAccaPast(payload) {
+  const cards = Array.isArray(payload?.cards) ? payload.cards : [];
+  const stake = Number(payload?.stake).toFixed(2);
+  if (cards.length === 0) {
+    ui.smartAccaPastResult.replaceChildren(
+      node('p', { class: 'hint', text: 'No past picks yet: the daily run saves the first batch tomorrow morning (07:00 GMT).' }),
+    );
+    return;
+  }
+
+  const totals = (payload.totals ?? []).filter((total) => total.won + total.lost + total.pending > 0);
+  const bands = (payload.bands ?? []).filter((band) => band.legs > 0);
+
+  ui.smartAccaPastResult.replaceChildren(
+    node('div', { class: 'past-totals' }, [
+      node('div', { class: 'muted', text: `Last ${payload.days} days, if you had bet GHS ${stake} a slip:` }),
+      ...totals.map((total) =>
+        node('div', {
+          class: total.profit > 0 ? 'past-won' : total.profit < 0 ? 'past-lost' : '',
+          text: `${SLIP_NAME[total.size]}s: ${pastMoney(total.profit)} (${total.won} won, ${total.lost} lost${total.pending ? `, ${total.pending} playing` : ''})`,
+        }),
+      ),
+    ]),
+    ...cards.slice(0, 14).map((card) =>
+      node('div', { class: 'past-day' }, [
+        node('div', { class: 'past-day-head', text: pastDayLabel(card.day) }),
+        ...card.picks.map(pastLegRow),
+        node('div', { class: 'past-slips' }, card.slips.map(pastSlipRow)),
+      ]),
+    ),
+    bands.length
+      ? node('table', { class: 'past-bands' }, [
+          node('caption', { class: 'hint', text: 'Honesty check: every shortlisted leg, rated vs real win rate' }),
+          node('tr', {}, ['Rated', 'Legs', 'Won', 'Real rate'].map((head) => node('th', { text: head }))),
+          ...bands.map((band) =>
+            node('tr', {}, [
+              node('td', { text: band.label }),
+              node('td', { text: String(band.legs) }),
+              node('td', { text: String(band.won) }),
+              node('td', {
+                class: band.actual < band.predicted - 5 ? 'past-lost' : band.actual >= band.predicted ? 'past-won' : '',
+                text: `${band.actual}% (expected ${band.predicted}%)`,
+              }),
+            ]),
+          ),
+        ])
+      : null,
+  );
+}
+
+/** Loads "Past picks" when it is opened; opening also grades a few finished legs. */
+async function loadSmartAccaPast() {
+  if (!ui.smartAccaPast.open || !state.settings.apiBase) return;
+  const stake = Number(ui.smartAccaStake.value);
+  const query = Number.isFinite(stake) && stake > 0 ? `&stake=${encodeURIComponent(stake)}` : '';
+  ui.smartAccaPastResult.replaceChildren(node('p', { class: 'hint', text: 'Loading past picks…' }));
+  try {
+    const response = await apiFetch(`/api/smart-acca/past?days=30${query}`);
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload) throw new Error(payload?.error || `Could not load past picks (HTTP ${response.status}).`);
+    renderSmartAccaPast(payload);
+  } catch (error) {
+    ui.smartAccaPastResult.replaceChildren(node('p', { class: 'hint', text: String(error?.message || error) }));
+  }
+}
+
 /** One line under the card: how SmartACCA slips in this mode did over the last 30 days. */
 async function loadSmartAccaRecord() {
   if (!state.settings.apiBase) return;
@@ -1471,6 +1579,9 @@ ui.smartAccaStake.addEventListener('input', () => {
   state.smartAccaStakeAuto = false;
   updateSmartAccaTotals();
 });
+ui.smartAccaPast.addEventListener('toggle', loadSmartAccaPast);
+// 'change', not 'input': each reload may look up a few results on SportyBet.
+ui.smartAccaStake.addEventListener('change', loadSmartAccaPast);
 ui.smartAccaMode.addEventListener('change', () => {
   chrome.storage.local.set({ smartAccaMode: ui.smartAccaMode.value }).catch(() => {});
   applySmartAccaDefaultStake();
