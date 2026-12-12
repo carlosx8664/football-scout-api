@@ -84,6 +84,8 @@ const tokensOf = (value) =>
 const FORM_TOKENS = new Set([
   "fc", "afc", "sc", "cf", "ac", "as", "cd", "ud", "ca", "rc", "ss", "sl", "sv",
   "bk", "fk", "nk", "sk", "if", "ff", "ik", "boldklub", "club", "wfc", "lfc", "wom", "women",
+  // "Arsenal (W)" and "Arsenal Women" are one side; fixtureVariant keeps them off the men's match.
+  "w",
 ]);
 
 /**
@@ -191,6 +193,58 @@ export function teamSimilarity(a, b) {
   }
 
   return score;
+}
+
+/**
+ * Kinds of fixture that reuse a real club's name: simulated/virtual matches ("Liverpool FC SRL"),
+ * women's, youth and reserve sides. Team scoring ignores these words, so "Liverpool" scored 1.0
+ * against both the real match and its SRL copy and the leg came back "Several fixtures fit".
+ */
+const VARIANT_RULES = [
+  [/\bsrl\b|simulated reality/, () => "srl"],
+  [/\besoccer\b|\be-?football\b|\bvirtual\b|\bcyber\b|\(e\)/, () => "virtual"],
+  [/\bwomen\b|\bwom\b|\bwfc\b|\blfc\b|\bladies\b|\bfemenin|\bfeminin|\(w\)|\bw$/, () => "women"],
+  [/\bu-?(1[5-9]|2[0-3])\b/, (hit) => `u${hit[1]}`],
+  [/\breserves?\b|\bii\b/, () => "reserves"],
+];
+
+/**
+ * The variant markers in a set of names, e.g. "srl" or "women|u21"; "" for a senior men's match.
+ *
+ * @param {...(string|null|undefined)} names
+ * @returns {string}
+ */
+export function fixtureVariant(...names) {
+  const markers = new Set();
+  for (const name of names) {
+    const text = String(name ?? "").toLowerCase();
+    if (!text) continue;
+    for (const [pattern, label] of VARIANT_RULES) {
+      const hit = pattern.exec(text);
+      if (hit) markers.add(label(hit));
+    }
+  }
+  return [...markers].sort().join("|");
+}
+
+/**
+ * A fixture's variant for matching. Women's, youth and reserve markers come from the team names
+ * only, because a slip names the teams, not the league: a U19 league whose clubs are listed
+ * without "U19" must still match a slip that writes them the same way. A simulated or virtual
+ * league marks the whole fixture.
+ */
+function matchVariant(match) {
+  const teams = fixtureVariant(match?.teams?.home?.name, match?.teams?.away?.name);
+  const league = fixtureVariant(match?.league?.name)
+    .split("|")
+    .filter((marker) => marker === "srl" || marker === "virtual");
+  return [...new Set([...(teams ? teams.split("|") : []), ...league])].sort().join("|");
+}
+
+/** A simulated or virtual match (SRL, eSoccer): never a real fixture a tipster's slip means. */
+export function isVirtualFixture(match) {
+  const variant = fixtureVariant(match?.teams?.home?.name, match?.teams?.away?.name, match?.league?.name);
+  return /(^|\|)(srl|virtual)(\||$)/.test(variant);
 }
 
 /** Best team score for one leg against one fixture, plus whether the sides are reversed. */
@@ -517,6 +571,9 @@ export function matchBetslipLegs(extractedLegs, matches, options = {}) {
 
   const matched = [];
   const unresolved = [];
+  // A fixture is only a candidate for a leg of the same variant: the real match for "Liverpool v
+  // Leeds", the women's match only when the slip says "Women".
+  const variants = fixtures.map(matchVariant);
 
   for (const leg of legs) {
     if (!squash(leg?.home) && !squash(leg?.away)) {
@@ -524,7 +581,9 @@ export function matchBetslipLegs(extractedLegs, matches, options = {}) {
       continue;
     }
 
+    const legVariant = fixtureVariant(leg?.home, leg?.away);
     const scored = fixtures
+      .filter((_, index) => variants[index] === legVariant)
       .map((match) => {
         const team = teamScoreFor(leg, match);
         const odds = oddsScoreFor(leg, match);

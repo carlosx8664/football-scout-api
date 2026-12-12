@@ -19,6 +19,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
 import { LEAGUES } from "../shared/leagues.js";
+import { isVirtualFixture } from "../shared/betslip-match.js";
 
 const OUTPUT_FILE = "public/matches.json";
 const DEEPSEEK_URL = "https://api.deepseek.com/chat/completions";
@@ -742,7 +743,13 @@ async function main() {
       const srId = String(event.srId ?? "");
 
       // Collected before the league filter: the Bet Builder can match any league the books price.
-      if (/^sr:match:\d+$/.test(srId)) {
+      // Simulated (SRL) and virtual matches are left out: no tipster slip means them, and they
+      // took pool slots from real fixtures.
+      const virtual = isVirtualFixture({
+        teams: { home: { name: event.home }, away: { name: event.away } },
+        league: { name: event.competition },
+      });
+      if (/^sr:match:\d+$/.test(srId) && !virtual) {
         const group = poolBySrId.get(srId) ?? [];
         group.push({
           ...event,

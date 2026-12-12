@@ -193,7 +193,7 @@ async function saveBase(raw) {
   try {
     await chrome.permissions.request({ origins: [`${apiBase}/*`] });
   } catch {
-    /* already granted, or a chrome:// page â€” the fetch below reports the real problem */
+    /* already granted, or a chrome:// page — the fetch below reports the real problem */
   }
 
   await chrome.storage.local.set({ apiBase });
@@ -248,7 +248,7 @@ function applyFeed(feed) {
   const stamp = Number.isFinite(generatedAt)
     ? new Date(generatedAt).toLocaleTimeString()
     : 'just now';
-  renderFeedMeta(`${offline ? 'Offline snapshot' : 'Feed'} ${stamp}${stale ? ' Â· stale' : ''}`);
+  renderFeedMeta(`${offline ? 'Offline snapshot' : 'Feed'} ${stamp}${stale ? ' · stale' : ''}`);
 
   if (degraded) scheduleFeedRetry();
   else clearFeedRetry();
@@ -291,17 +291,17 @@ async function refreshNow() {
 
   const label = ui.refreshBtn.textContent;
   ui.refreshBtn.disabled = true;
-  ui.refreshBtn.textContent = 'Refreshingâ€¦';
+  ui.refreshBtn.textContent = 'Refreshing…';
   ui.feedDot.className = 'dot stale';
 
   try {
     const response = await chrome.runtime.sendMessage({ type: 'AUTOBET_REFRESH' });
     if (response?.ok && response.feed) {
       applyFeed(response.feed);
-      say(`Feed refreshed Â· ${activeArbs().length} arb(s).`);
+      say(`Feed refreshed · ${activeArbs().length} arb(s).`);
     } else {
       await refreshFeed();
-      say(response?.error ? `Worker: ${response.error} â€” fetched directly.` : 'Feed refreshed.');
+      say(response?.error ? `Worker: ${response.error} — fetched directly.` : 'Feed refreshed.');
     }
   } catch (error) {
     await refreshFeed();
@@ -337,7 +337,7 @@ function countdown(kickoff) {
 /**
  * Profit range for the exact stakes that will be typed: the smallest and largest (stake x odds)
  * across the legs, minus the total outlay. Rounding leaves the legs slightly imbalanced, so the
- * worst case can sit below total x profitPct â€” that gap is real money.
+ * worst case can sit below total x profitPct — that gap is real money.
  *
  * @returns {{worst: number, best: number}|null} null when a leg has no usable stake or price.
  */
@@ -390,7 +390,7 @@ function renderArbs() {
         'li',
         {
           class: `arb-leg${SUPPORTED.has(leg.bookmaker) ? '' : ' unsupported'}`,
-          title: SUPPORTED.has(leg.bookmaker) ? leg.url ?? '' : 'Not auto-filled â€” open manually',
+          title: SUPPORTED.has(leg.bookmaker) ? leg.url ?? '' : 'Not auto-filled — open manually',
         },
         [
           node('span', { class: 'book', text: leg.bookmaker }),
@@ -421,7 +421,7 @@ function renderArbs() {
         node('div', { class: 'arb-teams', text: `${arb.home} vs ${arb.away}` }),
         node('div', {
           class: 'arb-market',
-          text: [arb.market, arb.tournament].filter(Boolean).join(' Â· '),
+          text: [arb.market, arb.tournament].filter(Boolean).join(' · '),
         }),
         node('ul', { class: 'arb-legs' }, legItems),
         node('div', { class: 'arb-run' }, [
@@ -456,9 +456,9 @@ async function startJob(arb, button) {
   state.starting = true;
   if (button) {
     button.disabled = true;
-    button.textContent = 'Startingâ€¦';
+    button.textContent = 'Starting…';
   }
-  say('Opening both bookmakersâ€¦');
+  say('Opening both bookmakers…');
 
   try {
     // Send the exact stakes the card is showing, so the worker never re-derives them.
@@ -520,7 +520,7 @@ function renderJob() {
     job.error ? job.error : '',
   ]
     .filter(Boolean)
-    .join(' Â· ');
+    .join(' · ');
 
   ui.jobLegs.replaceChildren(
     ...job.legs.map((leg) =>
@@ -528,7 +528,7 @@ function renderJob() {
         node('div', { class: 'leg-top' }, [
           node('span', {
             class: 'leg-book',
-            text: `${leg.bookmaker} Â· ${leg.outcome}`,
+            text: `${leg.bookmaker} · ${leg.outcome}`,
           }),
           node('span', {
             class: 'leg-status',
@@ -538,9 +538,9 @@ function renderJob() {
         node('div', { class: 'muted' }, [
           node('span', { text: `${Number(leg.expectedOdds).toFixed(2)}` }),
           leg.observedOdds
-            ? node('span', { text: ` â†’ ${Number(leg.observedOdds).toFixed(2)}` })
+            ? node('span', { text: ` → ${Number(leg.observedOdds).toFixed(2)}` })
             : null,
-          node('span', { text: ` Â· GHS ${Number(leg.stake).toFixed(2)}` }),
+          node('span', { text: ` · GHS ${Number(leg.stake).toFixed(2)}` }),
         ]),
         leg.message ? node('div', { class: 'leg-msg', text: leg.message }) : null,
         leg.tabId
@@ -563,7 +563,7 @@ function renderJob() {
 }
 
 async function retryFailed() {
-  say('Retrying unfilled legsâ€¦');
+  say('Retrying unfilled legs…');
   try {
     const response = await chrome.runtime.sendMessage({
       type: 'AUTOBET_RETRY',
@@ -674,7 +674,7 @@ function originalImageUrl(raw) {
 
 /**
  * Reads an image URL out of a drop that came from a page (not the OS).
- * Drag from an image element carries `text/html` (`<img src=â€¦>`) and `text/uri-list`;
+ * Drag from an image element carries `text/html` (`<img src=…>`) and `text/uri-list`;
  * browsers that only know the link put it in `text/plain`.
  */
 function imageUrlFromDrop(dataTransfer) {
@@ -765,7 +765,7 @@ async function scanImage(blob, name) {
   state.builderBusy = true;
   state.builder = null;
   ui.builderResult.replaceChildren();
-  const stopProgress = startBuilderProgress('Reading the slipâ€¦');
+  const stopProgress = startBuilderProgress('Reading the slip…');
 
   try {
     let source = blob;
@@ -799,7 +799,7 @@ async function scanImage(blob, name) {
     const matched = payload.matched.length;
     const unresolved = Array.isArray(payload.unresolved) ? payload.unresolved.length : 0;
     builderSay(
-      `${matched} matched Â· ${unresolved} unresolved${payload.cached ? ' Â· cached' : ''}.`,
+      `${matched} matched · ${unresolved} unresolved${payload.cached ? ' · cached' : ''}.`,
       matched ? 'good' : 'warn',
     );
   } catch (error) {
@@ -835,7 +835,7 @@ function builderAllowPrompt(url) {
 
 async function scanImageFromUrl(url) {
   if (state.builderBusy) return;
-  const stopProgress = startBuilderProgress('Fetching imageâ€¦');
+  const stopProgress = startBuilderProgress('Fetching image…');
 
   // Keep this first: chrome.permissions.request needs the drop gesture to still be live.
   await allowImageOrigin(url);
@@ -875,14 +875,14 @@ function builderRow(entry) {
   return node('li', { class: 'bb-row' }, [
     node('div', { class: 'bb-row-top' }, [
       node('span', { class: 'bb-teams', text: `${home} vs ${away}` }),
-      node('span', { class: 'bb-odds', text: Number.isFinite(odds) ? odds.toFixed(2) : 'â€”' }),
+      node('span', { class: 'bb-odds', text: Number.isFinite(odds) ? odds.toFixed(2) : '—' }),
     ]),
     node('div', {
       class: 'bb-pick',
-      text: `${entry.leg?.market || 'Selection'} Â· ${entry.leg?.selection || ''}`,
+      text: `${entry.leg?.market || 'Selection'} · ${entry.leg?.selection || ''}`,
     }),
     node('div', { class: 'muted bb-meta' }, [
-      `${entry.leg?.leagueHint || entry.match?.league?.name || 'Feed fixture'} Â· `,
+      `${entry.leg?.leagueHint || entry.match?.league?.name || 'Feed fixture'} · `,
       node('span', { class: `bb-tier bb-tier-${tier}`, text: tier.toUpperCase() }),
     ]),
     node('div', { class: 'bb-links' }, [
@@ -925,7 +925,7 @@ function unresolvedRow(entry) {
     }),
     node('div', {
       class: 'muted',
-      text: `${UNRESOLVED_LABEL[entry.reason] || entry.reason || 'Unresolved'}${closest ? ` Â· closest: ${closest}` : ''}`,
+      text: `${UNRESOLVED_LABEL[entry.reason] || entry.reason || 'Unresolved'}${closest ? ` · closest: ${closest}` : ''}`,
     }),
   ]);
 }
@@ -943,7 +943,7 @@ function renderBuilder() {
   // `append()` stringifies null/undefined into text nodes, which is how "nullnullnull" got in.
   const parts = [
     node('div', { class: 'bb-summary' }, [
-      node('span', { text: `${matched.length} matched Â· ${unresolved.length} unresolved` }),
+      node('span', { text: `${matched.length} matched · ${unresolved.length} unresolved` }),
       result.cached ? node('span', { class: 'pill', text: 'cached' }) : null,
     ]),
     node('div', { class: 'row bb-actions' }, [
@@ -966,7 +966,7 @@ function renderBuilder() {
     result.sportybetAccaWarning
       ? node('p', { class: 'hint', text: result.sportybetAccaWarning })
       : null,
-    warnings.length ? node('p', { class: 'hint', text: warnings.join(' Â· ') }) : null,
+    warnings.length ? node('p', { class: 'hint', text: warnings.join(' · ') }) : null,
   ];
 
   ui.builderResult.append(...parts.filter(Boolean));
@@ -1444,7 +1444,7 @@ async function fillBetBoro() {
   const legs = Array.isArray(state.builder?.betboro?.legs) ? state.builder.betboro.legs : [];
   if (!legs.length) return;
 
-  builderSay(`Filling ${legs.length} BetBoro leg(s)â€¦`);
+  builderSay(`Filling ${legs.length} BetBoro leg(s)…`);
   try {
     const response = await chrome.runtime.sendMessage({
       type: 'AUTOBET_SLIP',
@@ -1572,9 +1572,9 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   renderJob();
   renderArbs();
 
-  if (message.job.status === 'ready') say('Both slips filled â€” verify and click Place Bet.');
+  if (message.job.status === 'ready') say('Both slips filled — verify and click Place Bet.');
   else if (message.job.status === 'failed') say('Some legs need attention. See the job card.');
-  else if (message.job.status === 'running') say('Fillingâ€¦');
+  else if (message.job.status === 'running') say('Filling…');
 });
 
 function connectPort() {
