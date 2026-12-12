@@ -1,4 +1,11 @@
-import { matchBetslipLegs, toSportyBetSelections } from "../../../shared/betslip-match.js";
+import {
+  bookingPrice,
+  describeBooking,
+  matchBetslipLegs,
+  priceGap,
+  toSportyBetSelections,
+} from "../../../shared/betslip-match.js";
+import { loadEventOdds } from "../../../shared/sportybet-prices.js";
 import { MAX_SHARE_SELECTIONS, createSportyBetShareSkippingUnavailable } from "../../../shared/sportybet.js";
 import { toBetBoroSelections } from "../../../shared/betslip-betboro.js";
 import { PROMPT_VERSION } from "../../../shared/betslip-prompt.js";
@@ -19,6 +26,11 @@ import {
  * The model only transcribes; the grouping/matching is deterministic (`shared/betslip-match.js`).
  * Extractions are cached in KV by image hash, since the same screenshot usually gets retried.
  */
+
+/** SportyBet event books fetched per scan for the price check (one request each). */
+const MAX_PRICE_FETCHES = 20;
+const bookingKey = (booking) =>
+  `${booking.eventId}|${booking.marketId}|${booking.outcomeId}|${booking.specifier || ""}`;
 
 const KV_BINDING = "FOOTBALL_DATA";
 const MATCHES_KEY = "feed-matches";
@@ -253,11 +265,6 @@ export async function onRequestPost(context) {
 
   // --- SportyBet share code -------------------------------------------------
   const { selections, skipped: sportybetSkipped, bookings } = toSportyBetSelections(matched);
-  // Each matched leg carries its own booking payload, so the client can open a slip with just the
-  // legs the user ticked ("Add to Slip") without re-scanning the image.
-  const matchedLegs = matched.map((entry, index) =>
-    bookings[index] ? { ...entry, booking: bookings[index] } : entry,
-  );
   const notes = [];
 
   if (sportybetSkipped.length > 0) {
@@ -287,6 +294,16 @@ export async function onRequestPost(context) {
   let sportybetAccaUrl = null;
   let sportybetAccaCode = null;
   let sportybetBookable = 0;
+  /** Selections SportyBet refused when the slip was minted, by booking key. */
+  const refusedKeys = new Set();
+
+  // SportyBet's live price for every booked event, so each pick can show what SportyBet pays and
+  // flag a slip price that is far off (usually the wrong market or fixture). Capped so a full
+  // slip plus its share probes stays inside the free plan's 50 outbound requests.
+  const pricedEvents = [
+    ...new Set(bookings.filter(Boolean).map((booking) => booking.eventId)),
+  ].slice(0, MAX_PRICE_FETCHES);
+  const eventOdds = pricedEvents.length > 0 ? await loadEventOdds(pricedEvents) : new Map();
 
   if (bookable.length > 0) {
     try {
@@ -295,6 +312,7 @@ export async function onRequestPost(context) {
       sportybetAccaUrl = share.url;
       sportybetAccaCode = share.code;
       sportybetBookable = share.booked;
+      for (const { selection } of share.skipped) refusedKeys.add(bookingKey(selection));
 
       if (share.skipped.length > 0) {
         notes.push(
@@ -305,6 +323,33 @@ export async function onRequestPost(context) {
       notes.push(error instanceof Error ? error.message : String(error));
     }
   }
+
+  // Each matched leg carries its own booking payload, so the client can open a slip with just the
+  // legs the user ticked ("Add to Slip") without re-scanning the image. `sportybet` says in plain
+  // words what that booking is, SportyBet's price, and whether it made the slip.
+  const bookedKeys = new Set(bookable.map(bookingKey));
+  const matchedLegs = matched.map((entry, index) => {
+    const booking = bookings[index];
+    if (!booking) {
+      return { ...entry, sportybet: { status: "unsupported", label: null, odds: null, priceCheck: null } };
+    }
+    const odds = bookingPrice(booking, entry.match, eventOdds.get(booking.eventId));
+    const key = bookingKey(booking);
+    let status = "booked";
+    if (!bookedKeys.has(key)) status = "over-limit";
+    else if (refusedKeys.has(key)) status = "not-offered";
+    else if (!sportybetAccaUrl) status = "not-booked";
+    return {
+      ...entry,
+      booking,
+      sportybet: {
+        status,
+        label: describeBooking(booking, entry.match),
+        odds,
+        priceCheck: priceGap(entry.leg?.odds, odds),
+      },
+    };
+  });
 
   // --- BetBoro slip payload --------------------------------------------------
   // BetBoro has no booking API: the extension clicks each outcome, so the response carries the

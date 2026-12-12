@@ -333,6 +333,11 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .bb-tier-good { color: var(--accent); }
 .bb-tier-weak { color: var(--warn-text); }
 .bb-pick { font-size: 12px; }
+.bb-sporty { font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+.bb-sporty b { font-weight: 600; }
+.bb-sporty-warn { color: var(--warn-text); }
+.bb-sporty-off { color: var(--muted); }
+.bb-row-check { border-left-color: var(--warn); }
 .bb-links { display: flex; gap: 6px; margin-top: 4px; }
 .bb-links button { padding: 3px 8px; font-size: 11px; }
 

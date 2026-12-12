@@ -866,13 +866,61 @@ function confidenceTier(confidence) {
   return 'weak';
 }
 
+const SPORTYBET_STATUS_NOTE = {
+  'not-offered': "SportyBet isn't offering this yet, so it's not on the slip.",
+  'over-limit': 'Not on the slip: SportyBet takes 20 picks.',
+  'not-booked': 'The SportyBet slip could not be created.',
+};
+
+/**
+ * What the pick books on SportyBet, in plain words, with SportyBet's price. A slip price far from
+ * SportyBet's usually means the wrong market or fixture, so the row is flagged to check.
+ */
+function sportyBetLine(entry) {
+  const info = entry.sportybet;
+  if (!info) return null;
+
+  if (info.status === 'unsupported' || !info.label) {
+    return {
+      check: false,
+      element: node('div', {
+        class: 'bb-sporty bb-sporty-off',
+        text: "SportyBet: can't add this pick automatically.",
+      }),
+    };
+  }
+
+  const price = Number(info.odds);
+  const priced = Number.isFinite(price) && price > 1;
+  const slipOdds = Number(entry.leg?.odds);
+  const check = Boolean(info.priceCheck?.check);
+  const note = SPORTYBET_STATUS_NOTE[info.status];
+
+  return {
+    check,
+    element: node('div', { class: `bb-sporty${note ? ' bb-sporty-off' : ''}` }, [
+      'SportyBet: ',
+      node('b', { text: info.label }),
+      priced ? ` @ ${price.toFixed(2)}` : ' · price not shown yet',
+      note ? node('div', { text: note }) : null,
+      check
+        ? node('div', {
+            class: 'bb-sporty-warn',
+            text: `Slip says ${slipOdds.toFixed(2)}, SportyBet pays ${price.toFixed(2)}. Check this is the right pick.`,
+          })
+        : null,
+    ]),
+  };
+}
+
 function builderRow(entry) {
   const home = entry.match?.teams?.home?.name || entry.leg?.home || '?';
   const away = entry.match?.teams?.away?.name || entry.leg?.away || '?';
   const odds = Number(entry.leg?.odds);
   const tier = confidenceTier(entry.confidence);
+  const sporty = sportyBetLine(entry);
 
-  return node('li', { class: 'bb-row' }, [
+  return node('li', { class: sporty?.check ? 'bb-row bb-row-check' : 'bb-row' }, [
     node('div', { class: 'bb-row-top' }, [
       node('span', { class: 'bb-teams', text: `${home} vs ${away}` }),
       node('span', { class: 'bb-odds', text: Number.isFinite(odds) ? odds.toFixed(2) : '—' }),
@@ -881,6 +929,7 @@ function builderRow(entry) {
       class: 'bb-pick',
       text: `${entry.leg?.market || 'Selection'} · ${entry.leg?.selection || ''}`,
     }),
+    sporty?.element ?? null,
     node('div', { class: 'muted bb-meta' }, [
       `${entry.leg?.leagueHint || entry.match?.league?.name || 'Feed fixture'} · `,
       node('span', { class: `bb-tier bb-tier-${tier}`, text: tier.toUpperCase() }),

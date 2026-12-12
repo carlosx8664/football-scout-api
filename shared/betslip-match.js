@@ -546,6 +546,89 @@ function sportybetSelection(leg, match) {
 }
 
 /**
+ * What a SportyBet booking puts on the slip, in plain words: "Borussia Dortmund to win",
+ * "Over 2.5 goals". Null for a market this file does not book.
+ *
+ * @param {{ marketId?: string, outcomeId?: string, specifier?: string } | null} booking
+ * @param {{ teams?: { home?: { name?: string }, away?: { name?: string } } }} match
+ * @returns {string | null}
+ */
+export function describeBooking(booking, match) {
+  if (!booking) return null;
+  const home = match?.teams?.home?.name || "Home";
+  const away = match?.teams?.away?.name || "Away";
+  const line = /total=([\d.]+)/.exec(String(booking.specifier ?? ""))?.[1] ?? "";
+  const overUnder = { 12: "Over", 13: "Under" }[booking.outcomeId];
+
+  switch (String(booking.marketId)) {
+    case "1":
+      return { 1: `${home} to win`, 2: "Draw", 3: `${away} to win` }[booking.outcomeId] ?? null;
+    case "10":
+      return (
+        { 9: `${home} or draw`, 10: `${home} or ${away}`, 11: `Draw or ${away}` }[booking.outcomeId] ??
+        null
+      );
+    case "11":
+      return { 4: `${home} (draw no bet)`, 5: `${away} (draw no bet)` }[booking.outcomeId] ?? null;
+    case "18":
+      return overUnder && line ? `${overUnder} ${line} goals` : null;
+    case "166":
+      return overUnder && line ? `${overUnder} ${line} corners` : null;
+    case "139":
+      return overUnder && line ? `${overUnder} ${line} bookings` : null;
+    case "29":
+      return { 74: "Both teams to score: Yes", 76: "Both teams to score: No" }[booking.outcomeId] ?? null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * A slip price this far from SportyBet's (either way) usually means the wrong market or the
+ * wrong fixture, not a price move: 1.95 against 1.52 is 28% apart.
+ */
+export const PRICE_GAP_WARNING = 0.25;
+
+/**
+ * SportyBet's price for a booking: the live event book first, then the feed's 1X2 price.
+ *
+ * @param {{ eventId: string, marketId: string, outcomeId: string, specifier?: string } | null} booking
+ * @param {object} match feed fixture
+ * @param {Record<string, number> | null | undefined} eventPrices `loadEventOdds` entry for the event
+ * @returns {number | null}
+ */
+export function bookingPrice(booking, match, eventPrices) {
+  if (!booking) return null;
+  const live = Number(
+    eventPrices?.[`${booking.marketId}|${booking.outcomeId}|${booking.specifier || ""}`],
+  );
+  if (Number.isFinite(live) && live > 1) return live;
+
+  if (String(booking.marketId) === "1") {
+    const side = { 1: "home", 2: "draw", 3: "away" }[booking.outcomeId];
+    const feed = Number(match?.book_odds?.[side]?.books?.SportyBet);
+    if (Number.isFinite(feed) && feed > 1) return feed;
+  }
+  return null;
+}
+
+/**
+ * How far the slip's printed price is from SportyBet's, as a fraction of the slip price, and
+ * whether that is far enough to check the pick. Null when either price is missing.
+ *
+ * @param {number | null | undefined} slipOdds
+ * @param {number | null | undefined} bookOdds
+ * @returns {{ gap: number, check: boolean } | null}
+ */
+export function priceGap(slipOdds, bookOdds) {
+  const slip = Number(slipOdds);
+  const book = Number(bookOdds);
+  if (!Number.isFinite(slip) || slip <= 1 || !Number.isFinite(book) || book <= 1) return null;
+  const gap = Math.round((Math.abs(book - slip) / slip) * 100) / 100;
+  return { gap, check: gap > PRICE_GAP_WARNING };
+}
+
+/**
  * Maps matched legs to SportyBet's booking payload.
  *
  * `bookings` is index-aligned with the input, so a caller can hang each leg's own booking on the
