@@ -352,24 +352,57 @@ export function selectionSide(leg, match) {
   if (selection === "x" || selection === "tie" || /^draw\b/.test(selection)) return "draw";
   if (selection === "2" || /^away\b/.test(selection)) return "away";
 
-  // Some slips print the team name instead of Home/Away.
-  const picked = normalizeTeam(selection);
-  if (picked) {
-    const home = normalizeTeam(match?.teams?.home?.name);
-    const away = normalizeTeam(match?.teams?.away?.name);
-    if (picked === home) return "home";
-    if (picked === away) return "away";
-
-    // Abbreviations the slip prints instead of the full name ("PSG", "Spurs"): fall back to
-    // the shared scorer, but only when one side wins clearly so a bad read cannot flip a bet.
-    const homeScore = teamSimilarity(selection, match?.teams?.home?.name);
-    const awayScore = teamSimilarity(selection, match?.teams?.away?.name);
-    const best = Math.max(homeScore, awayScore);
-    if (best >= 0.8 && best - Math.min(homeScore, awayScore) >= 0.15) {
-      return homeScore > awayScore ? "home" : "away";
-    }
+  // Tip sheets write the pick as a sentence: "Dortmund to beat Augsburg", "Leipzig to win at
+  // Köln". Only the team before "to beat"/"to win" is the pick.
+  const phrase = PICK_PHRASE.exec(selection);
+  if (phrase) {
+    const [, subject, rest] = phrase;
+    // "X to win to nil", "X to win either half", "X to win & over 2.5" are other markets.
+    if (PICK_OTHER_MARKET.test(rest)) return null;
+    const side = teamSide(subject, match);
+    if (side !== "home" && side !== "away") return null;
+    // When the opponent is named, it must be the other team.
+    const opponent = rest.replace(/^\s*(?:at|away at|vs\.?|v|versus|against|over|the match)\b/, "").trim();
+    if (opponent && teamSide(opponent, match) === side) return null;
+    return side;
   }
 
+  // Any other sentence is never matched by a team name hiding inside it: the fallback below
+  // once booked "PSG to beat Paris FC" on Paris FC.
+  if (SENTENCE_WORDS.test(selection)) return null;
+
+  // Some slips print the team name instead of Home/Away.
+  return teamSide(selection, match);
+}
+
+/** Sentence-style picks: "<team> to beat|defeat|win <rest>". */
+const PICK_PHRASE = /^(.+?)\s+to\s+(?:beat|defeat|win)\b(.*)$/i;
+
+/** Words after "to win" that make it a different market from the plain match result. */
+const PICK_OTHER_MARKET =
+  /\bnil\b|\bhalf\b|\bhalves\b|\bby\b|\bmargin\b|\bhandicap\b|\bscore|\bover\s+\d|\bunder\b|&|\+|\band\b|\bbtts\b|\bgoals?\b|\bcorners?\b|\bcards?\b|\bpenalt|\bextra time\b|\bqualify\b|\btrophy\b|\bcup\b|\bleague\b|\btitle\b|\bfrom behind\b/i;
+
+/** A selection with these words is a sentence, not a team name. */
+const SENTENCE_WORDS = /\b(?:to|beat|beats|defeat|defeats|win|wins|vs|versus|against)\b/i;
+
+/** Which side a printed team name is, or null unless one side fits clearly. */
+function teamSide(name, match) {
+  const picked = normalizeTeam(name);
+  if (!picked) return null;
+
+  const home = normalizeTeam(match?.teams?.home?.name);
+  const away = normalizeTeam(match?.teams?.away?.name);
+  if (picked === home && picked !== away) return "home";
+  if (picked === away && picked !== home) return "away";
+
+  // Abbreviations the slip prints instead of the full name ("PSG", "Spurs"): fall back to
+  // the shared scorer, but only when one side wins clearly so a bad read cannot flip a bet.
+  const homeScore = teamSimilarity(name, match?.teams?.home?.name);
+  const awayScore = teamSimilarity(name, match?.teams?.away?.name);
+  const best = Math.max(homeScore, awayScore);
+  if (best >= 0.8 && best - Math.min(homeScore, awayScore) >= 0.15) {
+    return homeScore > awayScore ? "home" : "away";
+  }
   return null;
 }
 
@@ -489,6 +522,20 @@ function sportybetSelection(leg, match) {
     if (/\bno\b/.test(selection)) return { marketId: "29", outcomeId: "76", specifier: "" };
     // A bet-builder row titled just "Both Teams to Score" is the Yes side.
     if (/both teams|\bbtts\b/.test(selection)) return { marketId: "29", outcomeId: "74", specifier: "" };
+    return null;
+  }
+
+  // Tip sheets put the market in the pick itself: "Dortmund or Draw", "Dortmund Draw No Bet".
+  const plainMarket = !NON_RESULT_MARKET.test(market);
+  if (plainMarket && /\bdraw\b/.test(selection) && /\bor\b/.test(selection)) {
+    const outcomeId = doubleChanceOutcome(leg, match);
+    return outcomeId ? { marketId: "10", outcomeId, specifier: "" } : null;
+  }
+  if (plainMarket && /draw no bet|\bdnb\b/.test(selection)) {
+    const team = selection.replace(/\(?\s*(?:draw no bet|dnb)\s*\)?/g, " ").trim();
+    const dnbSide = selectionSide({ ...leg, selection: team }, match);
+    if (dnbSide === "home") return { marketId: "11", outcomeId: "4", specifier: "" };
+    if (dnbSide === "away") return { marketId: "11", outcomeId: "5", specifier: "" };
     return null;
   }
 
