@@ -259,6 +259,20 @@ const BankrollPlan = ({
 
         <div className="bankroll-stat">
           <span>
+            Weekend fan bet
+            <Tip label="Weekend fan bet">
+              Your own team to win, once a weekend on each of two bookies (set them in the
+              extension’s Bet Builder: FC Barcelona on SportyBet, Liverpool on BetBoro), so each
+              account looks like a fan’s. It counts as a mug bet. Keep it the same small amount every
+              weekend and raise it only as your arbs grow.
+            </Tip>
+          </span>
+          <strong>{formatAmount(plan.fanStake)}</strong>
+          <span className="bankroll-stat-hint">per bookie each weekend · 2.5% of the stake per arb</span>
+        </div>
+
+        <div className="bankroll-stat">
+          <span>
             Expected daily profit
             <Tip label="Expected daily profit">
               Assumes 2–5 arbs a day at 1.5–3% margin on your stake. The low end is the realistic

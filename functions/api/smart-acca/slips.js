@@ -19,6 +19,17 @@ const MAX_DAYS = 365;
 
 const text = (value) => (typeof value === "string" ? value.trim().slice(0, MAX_TEXT) : "");
 
+const BOOKING_ID = /^\d{1,6}$/;
+const SPECIFIER = /^[\w=.|-]{0,64}$/;
+
+function bookingOf(raw) {
+  const marketId = String(raw?.marketId ?? "");
+  const outcomeId = String(raw?.outcomeId ?? "");
+  const specifier = String(raw?.specifier ?? "");
+  if (!BOOKING_ID.test(marketId) || !BOOKING_ID.test(outcomeId) || !SPECIFIER.test(specifier)) return null;
+  return { marketId, outcomeId, specifier };
+}
+
 function readLegs(raw) {
   if (!Array.isArray(raw) || raw.length < 2 || raw.length > MAX_LEGS) return null;
   const legs = [];
@@ -41,6 +52,8 @@ function readLegs(raw) {
           : null,
       kickoffAt: Number.isFinite(kickoffAt) ? kickoffAt : null,
       eventId: text(leg?.booking?.eventId ?? leg?.eventId) || null,
+      // The SportyBet market/outcome, so the slip can be graded exactly once its matches end.
+      booking: bookingOf(leg?.booking),
     });
   }
   return legs;

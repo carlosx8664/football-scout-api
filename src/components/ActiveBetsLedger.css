@@ -285,3 +285,30 @@
   border-color: #b45309;
   background: #b45309;
 }
+/* A SmartACCA slip or fan bet graded from SportyBet's final scores. */
+.active-bet-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-neutral-3);
+  border-radius: 8px;
+  font-size: 0.74rem;
+}
+.active-bet-result-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.active-bet-result-copy span { color: var(--color-neutral-6); overflow-wrap: anywhere; }
+.active-bet-result.won { border-color: rgba(22, 163, 74, 0.4); background: rgba(22, 163, 74, 0.08); }
+.active-bet-result.lost { border-color: rgba(194, 10, 10, 0.35); background: rgba(194, 10, 10, 0.06); }
+.active-bet-result.void { background: var(--color-neutral-3); }
+.active-bet-result button {
+  flex: none;
+  padding: 5px 12px;
+  border: 1px solid var(--color-neutral-4);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.active-bet-result button:disabled { opacity: 0.6; cursor: default; }

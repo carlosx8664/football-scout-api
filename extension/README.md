@@ -90,6 +90,17 @@ and head-to-head are not available to the dashboard, so the prompt forbids Groq 
 The model is `openai/gpt-oss-120b` (Groq retired `llama-3.3-70b-versatile` on 2026-08-16); set
 `SMART_ACCA_GROQ_MODEL` as a Pages secret to pin a different one.
 
+**Weekend fan bet** (under SmartACCA) backs your own team to win once a weekend on each of two
+bookies, so each account looks like a fan's. Set one team per bookie (defaults: FC Barcelona on
+SportyBet, Liverpool FC on BetBoro), the stake (default GHS 10) and Log to. The card finds each
+team's next weekend match in the next 8 days, or the next midweek one if there is none, and shows
+SportyBet's price. Names must match exactly, apart from words like "FC", so FC Barcelona never
+picks Barcelona's B team or a South American Barcelona; if a name matches nothing, tap one of the
+suggested names. **Add to SportyBet** opens the slip and logs it; on BetBoro, **Open BetBoro**,
+place it by hand, check the odds box, then **Log on BetBoro**. Fan bets are logged as mug bets
+("Fan bet - Home vs Away"). Once the match ends, Active Bets on the dashboard shows the result with
+a one-click **Settle**, as it does for SmartACCA slips.
+
 Each matched row shows **STRONG / GOOD / WEAK** instead of the matcher's raw score. That score is
 the fixture-matching confidence (team-name similarity, blended with a 1X2 price comparison when one
 exists) — a sign of how well the leg matched the feed, not a probability of the bet winning.

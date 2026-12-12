@@ -1,5 +1,6 @@
 import { toBetBoroSelections } from "../../shared/betslip-betboro.js";
 import { loadEventOdds, priceKey } from "../../shared/sportybet-prices.js";
+import { loadFeedFixtures as loadFixtures } from "../../shared/feed-fixtures.js";
 import {
   buildLinks,
   describeBooking,
@@ -108,8 +109,6 @@ function parseJsonLoose(content) {
   return null;
 }
 const KV_BINDING = "FOOTBALL_DATA";
-const MATCHES_KEY = "feed-matches";
-const HORIZON_KEY = "feed-matches-horizon";
 const MONTHS = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
   jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
@@ -377,38 +376,6 @@ function uniqueFixtures(lists) {
   return [...byKey.values()];
 }
 
-async function kvMatches(kv, key) {
-  try {
-    const raw = await kv.get(key);
-    const feed = raw ? JSON.parse(raw) : null;
-    return Array.isArray(feed?.matches) ? feed.matches : [];
-  } catch {
-    return [];
-  }
-}
-
-async function loadFixtures({ request, env }) {
-  const kv = env?.[KV_BINDING];
-  if (kv) {
-    const [hot, horizon] = await Promise.all([
-      kvMatches(kv, MATCHES_KEY),
-      kvMatches(kv, HORIZON_KEY),
-    ]);
-    const byId = new Map();
-    for (const match of horizon) byId.set(String(match?.fixture?.id ?? `${match?.teams?.home?.name}|${match?.teams?.away?.name}`), match);
-    for (const match of hot) byId.set(String(match?.fixture?.id ?? `${match?.teams?.home?.name}|${match?.teams?.away?.name}`), match);
-    if (byId.size) return [...byId.values()];
-  }
-
-  const response = await fetch(new URL("/matches.json", request.url), {
-    headers: { accept: "application/json" },
-  });
-  if (!response.ok) throw new Error(`Match feed unavailable (HTTP ${response.status}).`);
-
-  const feed = await response.json().catch(() => null);
-  if (!Array.isArray(feed?.matches)) throw new Error("Match feed is malformed.");
-  return feed.matches;
-}
 
 /**
  * The booking pool (`feed-matches-pool`) is deliberately not used here: its rows carry no 1X2

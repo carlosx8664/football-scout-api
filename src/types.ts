@@ -519,6 +519,39 @@ export interface SettlementQueuePayload {
 /** How a bet left the active ledger. `loss` is a mug bet that simply lost — no money returns. */
 export type SettlementOutcome = "win" | "loss" | "void" | "cashout" | "cancelled";
 
+export type SlipVerdict = "won" | "lost" | "void" | "pending" | "unknown";
+
+/** One leg of an open SmartACCA slip or fan bet, graded from SportyBet's final score. */
+export interface SlipResultLeg {
+  home: string;
+  away: string;
+  selection: string;
+  odds: number;
+  /** null while the match is still to play or not looked up yet. */
+  result: "won" | "lost" | "void" | "ungraded" | "unknown" | null;
+  /** Final score as "home-away", once known. */
+  score: string | null;
+}
+
+export interface SlipResult {
+  activeBetId: string;
+  bookie: string;
+  stake: number;
+  odds: number;
+  /** A weekend fan bet rather than a SmartACCA slip. */
+  fan: boolean;
+  verdict: SlipVerdict;
+  /** What the bookie should pay back: set for won and void. */
+  payout: number | null;
+  legs: SlipResultLeg[];
+}
+
+/** GET /api/smart-acca/results */
+export interface SlipResultsPayload {
+  simulation: boolean;
+  slips: SlipResult[];
+}
+
 export interface SettleBetRequest {
   simulation: boolean;
   outcome: SettlementOutcome;

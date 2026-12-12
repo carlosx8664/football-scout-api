@@ -18,6 +18,18 @@ export const HIGH_RISK_PCT = 20;
  * 25% of that day's locked-in arb profit there. The plan shows it for one arb at this margin.
  */
 export const EXAMPLE_ARB_MARGIN_PCT = 4.5;
+/**
+ * Weekend fan bet (set in the extension): your team to win, once a weekend on each of two bookies.
+ * A suggestion that grows with the arbs, 2.5% of the stake per arb in steps of 5, from GHS 10:
+ * GHS 10 up to 799 per arb, GHS 50 at 2,000.
+ */
+export const FAN_STAKE_PCT = 2.5;
+export const FAN_MIN_STAKE = 10;
+
+export function fanStakeFor(stakePerArb: number): number {
+  const scaled = Math.floor(((Math.max(0, stakePerArb) * FAN_STAKE_PCT) / 100) / 5) * 5;
+  return Math.max(FAN_MIN_STAKE, scaled);
+}
 
 /** Both legs of one arb must be covered, so the float is 2× the stake. */
 export const FLOAT_MULTIPLE = 2;
@@ -100,6 +112,8 @@ export interface BankrollPlan {
   highRisk: boolean;
   /** Mug-bet rule, worked for one arb at EXAMPLE_ARB_MARGIN_PCT: its profit and the mug stake. */
   mugExample: { profit: number; stake: number | null };
+  /** Suggested weekend fan-bet stake per bookie. */
+  fanStake: number;
   /** How many arbs the bankroll can fund at once. */
   concurrency: number;
   /** Float needed to place both legs of one arb without running dry. */
@@ -136,6 +150,7 @@ export function computePlan(settings: BankrollSettings, walletCount = 1): Bankro
       profit: round2((stake * EXAMPLE_ARB_MARGIN_PCT) / 100),
       stake: mugStakeForProfit((stake * EXAMPLE_ARB_MARGIN_PCT) / 100),
     },
+    fanStake: fanStakeFor(stake),
     concurrency: stake > 0 ? Math.floor(bankroll / stake) : 0,
     minFloat: round2(stake * FLOAT_MULTIPLE),
     perWallet,

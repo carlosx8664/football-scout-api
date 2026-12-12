@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { cancelBet, fetchActiveBets, settleBet } from "../lib/bets";
 import { fetchSettlementQueue } from "../lib/liveScores";
+import { fetchSlipResults } from "../lib/slipResults";
 import { formatAmount } from "../lib/wallets";
 import type {
   ActiveBetRecord,
@@ -9,9 +10,33 @@ import type {
   SettleBetRequest,
   SettleBetResult,
   SettlementQueueItem,
+  SlipResult,
 } from "../types";
 import SettleBetModal from "./SettleBetModal";
 import "./ActiveBetsLedger.css";
+
+const RESULT_MARK: Record<string, string> = { won: "✔", lost: "✘", void: "–" };
+
+/** "Göztepe 0–2 ✘" for each leg with a final score, so the verdict can be checked at a glance. */
+function legScores(slip: SlipResult): string {
+  return slip.legs
+    .filter((leg) => leg.score || leg.result === "void")
+    .map((leg) => {
+      const score = leg.score ? ` ${leg.score.replace("-", "–")}` : " called off";
+      return `${leg.home} v ${leg.away}${score} ${RESULT_MARK[leg.result ?? ""] ?? ""}`.trim();
+    })
+    .join(" · ");
+}
+
+/** The one-click settlement a graded slip implies, or null when it needs the manual form. */
+function quickSettle(slip: SlipResult, simulation: boolean): SettleBetRequest | null {
+  if (slip.verdict === "lost") return { simulation, outcome: "loss" };
+  if (slip.verdict === "void") return { simulation, outcome: "void", voided: "both" };
+  if (slip.verdict === "won" && slip.payout !== null) {
+    return { simulation, outcome: "win", winner: "a", payoutAmount: slip.payout };
+  }
+  return null;
+}
 
 /** Two cards per page keeps the sidebar readable once several arbs are live. */
 const PAGE_SIZE = 2;
@@ -42,6 +67,22 @@ const ActiveBetsLedger = ({
   const [page, setPage] = useState(0);
   // Bets whose match the live-scores Worker has already seen end.
   const [queue, setQueue] = useState<SettlementQueueItem[]>([]);
+  // SmartACCA slips and fan bets graded from SportyBet's final scores, tagged with their mode.
+  const [slipResults, setSlipResults] = useState<{ simulation: boolean; slips: SlipResult[] } | null>(
+    null,
+  );
+  const [quickId, setQuickId] = useState<string | null>(null);
+
+  // Loaded with the list, not polled: each load looks up finished matches on SportyBet.
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchSlipResults(simulation, controller.signal)
+      .then((next) => setSlipResults({ simulation, slips: next.slips }))
+      .catch(() => {
+        // Results are a convenience: without them the normal Settle form still works.
+      });
+    return () => controller.abort();
+  }, [simulation, refreshToken, localRefresh]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -95,12 +136,45 @@ const ActiveBetsLedger = ({
   const currentPage = Math.min(page, pageCount - 1);
   const visible = bets.slice(currentPage * PAGE_SIZE, currentPage * PAGE_SIZE + PAGE_SIZE);
   const finishedByBet = new Map(queue.map((item) => [item.betId, item]));
+  const resultByBet = new Map(
+    (slipResults?.simulation === simulation ? slipResults.slips : []).map((slip) => [
+      slip.activeBetId,
+      slip,
+    ]),
+  );
 
   const settle = async (bet: ActiveBetRecord, request: SettleBetRequest) => {
     const settled = await settleBet(bet.id, request);
     setTarget(null);
     setLocalRefresh((current) => current + 1);
     onSettled(settled);
+  };
+
+  const settleFromResult = async (bet: ActiveBetRecord, slip: SlipResult) => {
+    const request = quickSettle(slip, simulation);
+    if (!request) return;
+    const what =
+      slip.verdict === "lost"
+        ? `as LOST (${formatAmount(slip.stake)} stake gone)`
+        : slip.verdict === "void"
+          ? `as VOID (${formatAmount(slip.stake)} back to ${slip.bookie})`
+          : `as WON (${formatAmount(slip.payout ?? 0)} paid to ${slip.bookie})`;
+    const scores = legScores(slip);
+    const confirmed = window.confirm(
+      `Settle ${bet.eventName} ${what}?${scores ? `\n\n${scores}` : ""}\n\n` +
+        "Check it matches your bet history on the bookie first. If the payout differs, cancel " +
+        "and use Settle to enter it.",
+    );
+    if (!confirmed) return;
+
+    setQuickId(bet.id);
+    try {
+      await settle(bet, request);
+    } catch (err) {
+      setProblem({ simulation, message: (err as Error).message });
+    } finally {
+      setQuickId(null);
+    }
   };
 
   const cancel = async (bet: ActiveBetRecord) => {
@@ -248,6 +322,43 @@ const ActiveBetsLedger = ({
                       );
                     })}
                 </ul>
+
+                {(() => {
+                  const slip = resultByBet.get(bet.id);
+                  if (!slip) return null;
+                  const scores = legScores(slip);
+                  const pending = slip.legs.filter((leg) => leg.result === null).length;
+                  const headline =
+                    slip.verdict === "won"
+                      ? `Won · pays ${formatAmount(slip.payout ?? 0)}`
+                      : slip.verdict === "lost"
+                        ? "Lost"
+                        : slip.verdict === "void"
+                          ? `Void · ${formatAmount(slip.stake)} back`
+                          : slip.verdict === "pending"
+                            ? `Running · ${pending} of ${slip.legs.length} still to finish`
+                            : "Can’t grade from the score · settle by hand";
+                  const request = quickSettle(slip, simulation);
+                  return (
+                    <div className={`active-bet-result ${slip.verdict}`}>
+                      <div className="active-bet-result-copy">
+                        <strong>
+                          {slip.fan ? "Fan bet" : "SmartACCA"} · {headline}
+                        </strong>
+                        {scores && <span>{scores}</span>}
+                      </div>
+                      {request && (
+                        <button
+                          type="button"
+                          onClick={() => void settleFromResult(bet, slip)}
+                          disabled={quickId === bet.id}
+                        >
+                          {quickId === bet.id ? "Settling…" : "Settle"}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div className="active-bet-footer">
                   <span className="active-bet-stake">

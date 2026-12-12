@@ -37,6 +37,13 @@ const ui = {
   smartAccaBetboroOdds: $('smartAccaBetboroOdds'),
   smartAccaRecord: $('smartAccaRecord'),
   smartAccaPast: $('smartAccaPast'),
+  fanRefreshBtn: $('fanRefreshBtn'),
+  fanSportyTeam: $('fanSportyTeam'),
+  fanBoroTeam: $('fanBoroTeam'),
+  fanStake: $('fanStake'),
+  fanMode: $('fanMode'),
+  fanResult: $('fanResult'),
+  fanStatus: $('fanStatus'),
   smartAccaPastResult: $('smartAccaPastResult'),
   builderProgress: $('builderProgress'),
   setup: $('setup'),
@@ -89,6 +96,9 @@ const state = {
   smartAccaExhausted: false,
   // The stake follows the mug-bet rule (today's arb profit) until the user types their own number.
   smartAccaStakeAuto: true,
+  // Weekend fan bet: the next match per bookie, as /api/fan-bet answered.
+  fan: { SportyBet: null, BetBoro: null },
+  fanBusy: false,
   tab: 'autobet',
 };
 
@@ -142,6 +152,10 @@ async function loadSettings() {
     ...DEFAULT_SETTINGS,
     smartAccaMode: 'real',
     smartAccaLegs: '2',
+    fanSportyTeam: 'FC Barcelona',
+    fanBoroTeam: 'Liverpool FC',
+    fanStake: '10',
+    fanMode: 'real',
   });
   state.settings = { ...DEFAULT_SETTINGS, ...stored };
   ui.stakeInput.value = state.settings.totalStake;
@@ -153,7 +167,11 @@ async function loadSettings() {
   ui.smartAccaMode.value = state.settings.smartAccaMode === 'simulation' ? 'simulation' : 'real';
   ui.smartAccaLegs.value = ['2', '3', '4'].includes(String(state.settings.smartAccaLegs))
     ? String(state.settings.smartAccaLegs)
-    : '4';
+    : '2';
+  ui.fanSportyTeam.value = state.settings.fanSportyTeam;
+  ui.fanBoroTeam.value = state.settings.fanBoroTeam;
+  ui.fanStake.value = state.settings.fanStake;
+  ui.fanMode.value = state.settings.fanMode === 'simulation' ? 'simulation' : 'real';
   ui.setup.hidden = Boolean(state.settings.apiBase);
   await loadAccessFields();
 }
@@ -205,6 +223,7 @@ async function saveBase(raw) {
   ui.apiBaseInput.value = apiBase;
   applySmartAccaDefaultStake();
   loadSmartAccaRecord();
+  loadFanBets();
   await refreshFeed();
 }
 
@@ -1340,6 +1359,219 @@ async function recordSmartAccaSlip(activeBetId, simulation, legs) {
   }
 }
 
+// ---------------------------------------------------------------- weekend fan bet
+
+const FAN_BOOKIES = ['SportyBet', 'BetBoro'];
+const fanTeamInput = (bookie) => (bookie === 'SportyBet' ? ui.fanSportyTeam : ui.fanBoroTeam);
+
+function fanSay(message, tone = '') {
+  ui.fanStatus.hidden = !message;
+  ui.fanStatus.textContent = message || '';
+  if (message) ui.fanStatus.dataset.tone = tone;
+  else delete ui.fanStatus.dataset.tone;
+}
+
+function fanStake() {
+  const stake = Number(ui.fanStake.value);
+  return Number.isFinite(stake) && stake > 0 ? Math.round(stake * 100) / 100 : 0;
+}
+
+function fanKickoff(timestamp) {
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime())
+    ? ''
+    : date.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+/** Finds each bookie's team's next weekend match (falling back to midweek within 8 days). */
+async function loadFanBets() {
+  if (!state.settings.apiBase) return;
+  ui.fanResult.replaceChildren(node('p', { class: 'hint', text: 'Finding your teams’ next matches…' }));
+  await Promise.all(
+    FAN_BOOKIES.map(async (bookie) => {
+      const team = fanTeamInput(bookie).value.trim();
+      if (!team) {
+        state.fan[bookie] = { error: 'No team set.' };
+        return;
+      }
+      try {
+        const response = await apiFetch(`/api/fan-bet?team=${encodeURIComponent(team)}`);
+        const payload = await response.json().catch(() => null);
+        state.fan[bookie] = response.ok && payload
+          ? payload
+          : { error: payload?.error || `Could not look up ${team} (HTTP ${response.status}).` };
+      } catch (error) {
+        state.fan[bookie] = { error: String(error?.message || error) };
+      }
+    }),
+  );
+  renderFan();
+}
+
+function fanRow(bookie) {
+  const fan = state.fan[bookie];
+  const team = fanTeamInput(bookie).value.trim();
+  const head = node('div', { class: 'fan-row-head', text: `${bookie} · ${team || 'no team set'}` });
+  if (!fan) return node('div', { class: 'fan-row' }, [head]);
+  if (fan.error) return node('div', { class: 'fan-row' }, [head, node('div', { class: 'muted', text: fan.error })]);
+
+  if (!fan.match) {
+    const suggestions = Array.isArray(fan.suggestions) ? fan.suggestions : [];
+    return node('div', { class: 'fan-row' }, [
+      head,
+      node('div', {
+        class: 'muted',
+        text: suggestions.length
+          ? `No match for "${team}" in the next 8 days under that exact name. Did you mean:`
+          : `No match for "${team}" in the next 8 days (an international break, or check the name).`,
+      }),
+      suggestions.length
+        ? node('div', { class: 'fan-suggest' }, suggestions.map((name) =>
+            node('button', {
+              class: 'ghost',
+              type: 'button',
+              text: name,
+              onclick: () => {
+                fanTeamInput(bookie).value = name;
+                saveFanSettings();
+                loadFanBets();
+              },
+            })))
+        : null,
+    ]);
+  }
+
+  const odds = Number(fan.odds);
+  const priced = Number.isFinite(odds) && odds > 1;
+  const stake = fanStake();
+  const when = `${fanKickoff(fan.match.kickoffAt)}${fan.match.weekend ? '' : ' · midweek: no weekend match in the next 8 days'}`;
+  const parts = [
+    head,
+    node('div', {}, [
+      node('b', { text: `${fan.match.home} v ${fan.match.away}` }),
+      node('span', { class: 'muted', text: ` · ${fan.match.league} · ${when}` }),
+    ]),
+    node('div', { text: `${fan.label}${priced ? ` @ ${odds.toFixed(2)} on SportyBet` : ' · SportyBet price not shown yet'}` }),
+  ];
+
+  if (bookie === 'SportyBet') {
+    parts.push(node('div', { class: 'row' }, [
+      node('button', {
+        type: 'button',
+        text: `Add to SportyBet (GHS ${stake.toFixed(2)})`,
+        disabled: !fan.booking || !priced || !stake || state.fanBusy,
+        onclick: () => addFanToSportyBet(),
+      }),
+    ]));
+  } else {
+    const oddsInput = node('input', { type: 'number', min: '1.01', step: '0.01', value: priced ? odds.toFixed(2) : '', title: 'BetBoro’s price' });
+    parts.push(node('div', { class: 'row' }, [
+      fan.betboroUrl
+        ? node('button', { class: 'ghost', type: 'button', text: 'Open BetBoro', onclick: () => chrome.tabs.create({ url: fan.betboroUrl }) })
+        : null,
+      oddsInput,
+      node('button', {
+        type: 'button',
+        text: `Log on BetBoro (GHS ${stake.toFixed(2)})`,
+        disabled: !stake || state.fanBusy,
+        onclick: () => logFanOnBetBoro(Number(oddsInput.value)),
+      }),
+    ]));
+  }
+  return node('div', { class: 'fan-row' }, parts);
+}
+
+function renderFan() {
+  ui.fanResult.replaceChildren(...FAN_BOOKIES.map(fanRow));
+}
+
+function saveFanSettings() {
+  chrome.storage.local
+    .set({
+      fanSportyTeam: ui.fanSportyTeam.value.trim(),
+      fanBoroTeam: ui.fanBoroTeam.value.trim(),
+      fanStake: ui.fanStake.value,
+      fanMode: ui.fanMode.value,
+    })
+    .catch(() => {});
+}
+
+/** Logs a fan bet as a mug bet, so it counts in mug cover and as that day's mug bet there. */
+async function logFanBet(bookie, fan, odds) {
+  const stake = fanStake();
+  if (!stake) throw new Error('Enter a fan-bet stake greater than GHS 0.');
+  if (!(Number(odds) > 1)) throw new Error(`Enter ${bookie}’s odds for ${fan.label} (above 1.00).`);
+  const simulation = ui.fanMode.value === 'simulation';
+  const response = await apiFetch('/api/active-bets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      eventName: `Fan bet - ${fan.match.home} vs ${fan.match.away}`,
+      kind: 'muggy',
+      sport: 'football',
+      simulation,
+      kickoff: fan.match.kickoffAt,
+      srEventId: fan.booking?.eventId ?? undefined,
+      legs: [
+        { name: bookie, selection: fan.label, odds: Number(Number(odds).toFixed(2)), stake },
+        { name: bookie, selection: '', odds: 1.01, stake: 0 },
+      ],
+    }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload?.id) {
+    throw new Error(payload?.error || `Could not log the fan bet (HTTP ${response.status}).`);
+  }
+  // It is today's mug bet on that bookie too, so refresh SmartACCA's hint.
+  applySmartAccaDefaultStake();
+  return { mode: simulation ? 'simulation' : 'real' };
+}
+
+async function addFanToSportyBet() {
+  const fan = state.fan.SportyBet;
+  if (!fan?.booking || state.fanBusy) return;
+  state.fanBusy = true;
+  renderFan();
+  fanSay('Creating the SportyBet slip and logging the fan bet…');
+  try {
+    const response = await apiFetch('/api/bet-builder/share', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ selections: [fan.booking] }),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.shareURL) {
+      throw new Error(payload?.error || `Could not create the SportyBet slip (HTTP ${response.status}).`);
+    }
+    await chrome.tabs.create({ url: payload.shareURL });
+    const logged = await logFanBet('SportyBet', fan, fan.odds);
+    fanSay(`Opened ${fan.label} on SportyBet and logged GHS ${fanStake().toFixed(2)} (${logged.mode}). Check the slip before placing it.`, 'good');
+  } catch (error) {
+    fanSay(String(error?.message || error), 'bad');
+  } finally {
+    state.fanBusy = false;
+    renderFan();
+  }
+}
+
+/** BetBoro has no booking API: place it there by hand, then log it at BetBoro's own price. */
+async function logFanOnBetBoro(odds) {
+  const fan = state.fan.BetBoro;
+  if (!fan?.match || state.fanBusy) return;
+  state.fanBusy = true;
+  renderFan();
+  fanSay('Logging the BetBoro fan bet…');
+  try {
+    const logged = await logFanBet('BetBoro', fan, odds);
+    fanSay(`Logged ${fan.label} on BetBoro at ${Number(odds).toFixed(2)}, GHS ${fanStake().toFixed(2)} (${logged.mode}).`, 'good');
+  } catch (error) {
+    fanSay(String(error?.message || error), 'bad');
+  } finally {
+    state.fanBusy = false;
+    renderFan();
+  }
+}
+
 const PAST_MARK = { won: '✔', lost: '✘', void: '–', ungraded: '?' };
 const SLIP_NAME = { 2: 'Double', 3: 'Treble', 4: '4-fold' };
 
@@ -1623,6 +1855,18 @@ ui.smartAccaLegs.addEventListener('change', () => {
   renderSmartAcca();
 });
 ui.smartAccaAddBtn.addEventListener('click', addSmartAccaToSportyBet);
+ui.fanRefreshBtn.addEventListener('click', loadFanBets);
+for (const input of [ui.fanSportyTeam, ui.fanBoroTeam]) {
+  input.addEventListener('change', () => {
+    saveFanSettings();
+    loadFanBets();
+  });
+}
+ui.fanStake.addEventListener('change', () => {
+  saveFanSettings();
+  renderFan();
+});
+ui.fanMode.addEventListener('change', saveFanSettings);
 ui.smartAccaBetboroBtn.addEventListener('click', addSmartAccaToBetBoro);
 
 async function fillBetBoro() {
@@ -1890,6 +2134,7 @@ setInterval(refreshLabels, 30_000);
   await loadSettings();
   applySmartAccaDefaultStake();
   loadSmartAccaRecord();
+  loadFanBets();
 
   const storedTab = await chrome.storage.session.get('panelTab').catch(() => null);
   setTab(storedTab?.panelTab === 'builder' ? 'builder' : 'autobet');

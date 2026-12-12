@@ -363,6 +363,14 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .smart-acca-note { font-size: 11px; line-height: 1.35; }
 .smart-acca-record { margin-top: 2px; }
 .smart-acca-past { margin-top: 2px; }
+.fan-bet { display: flex; flex-direction: column; gap: 8px; }
+.fan-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.fan-row { border-left: 3px solid var(--muted); padding: 4px 0 4px 8px; display: grid; gap: 4px; font-size: 12px; }
+.fan-row-head { font-weight: 600; }
+.fan-row .row { flex-wrap: wrap; gap: 6px; }
+.fan-row input { width: 80px; }
+.fan-suggest { display: flex; flex-wrap: wrap; gap: 4px; }
+.fan-suggest button { padding: 2px 8px; font-size: 11px; }
 .smart-acca-past > summary { cursor: pointer; font-weight: 600; font-size: 12px; }
 .past-totals { font-size: 12px; margin: 6px 0; display: grid; gap: 2px; }
 .past-day { border-left: 3px solid var(--muted); padding: 4px 0 4px 8px; margin-top: 8px; }

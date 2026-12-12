@@ -181,6 +181,30 @@
           <div id="smartAccaPastResult"></div>
         </details>
       </section>
+      <section id="fanPanel" class="card fan-bet">
+        <div class="builder-head">
+          <div>
+            <div class="job-title">Weekend fan bet</div>
+            <div class="muted">Your team to win, once a weekend on each bookie · counts as a mug bet</div>
+          </div>
+          <button id="fanRefreshBtn" class="ghost icon-btn" type="button" title="Find the next matches" aria-label="Find the next matches">🔃</button>
+        </div>
+        <div class="fan-settings">
+          <label class="field"><span>SportyBet team</span><input id="fanSportyTeam" type="text" maxlength="60" /></label>
+          <label class="field"><span>BetBoro team</span><input id="fanBoroTeam" type="text" maxlength="60" /></label>
+          <label class="field"><span>Stake (GHS)</span><input id="fanStake" type="number" min="1" step="1" /></label>
+          <label class="field">
+            <span>Log to</span>
+            <select id="fanMode">
+              <option value="real">Real wallet</option>
+              <option value="simulation">Simulation</option>
+            </select>
+          </label>
+        </div>
+        <div id="fanResult"></div>
+        <p id="fanStatus" class="hint" hidden></p>
+        <p class="hint">Uses the team's exact name in the feed (e.g. "FC Barcelona", not "Barcelona Guayaquil"); a near miss offers the right names to pick. GHS 10 suits arb legs of GHS 100–300; around GHS 50 suits GHS 1,000 legs. Settle it from Active Bets once the match ends.</p>
+      </section>
     </div>
 
     <footer class="foot muted">
