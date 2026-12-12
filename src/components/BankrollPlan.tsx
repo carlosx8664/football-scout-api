@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import {
+  EXAMPLE_ARB_MARGIN_PCT,
   HIGH_RISK_PCT,
-  MICRO_MUG_PCT,
   MIN_BOOKIES,
-  WEEKEND_ANCHOR_PCT,
   computePlan,
   hasSplit,
   openingBalanceFor,
@@ -247,24 +246,15 @@ const BankrollPlan = ({
 
         <div className="bankroll-stat">
           <span>
-            Daily
-            <Tip label="Daily">
-              {`Camouflage protocol: a small single most days keeps the account looking like a normal punter. ${MICRO_MUG_PCT}% of each bookie's balance, rounded to the nearest 10.`}
+            Mug bet per bookie
+            <Tip label="Mug bet per bookie">
+              On each day you place arbs, one mug bet on each bookie you used, after the arb: 25% of that day's locked-in arb profit there, rounded down to 5 (10 from GHS 50), at least GHS 5. Even if every mug bet loses, the day keeps about half its arb profit. A single, double or treble on a popular match; no long-odds accas.
             </Tip>
           </span>
-          <strong>{formatAmount(plan.microMug)}</strong>
-          <span className="bankroll-stat-hint">{MICRO_MUG_PCT}% of bookie balance</span>
-        </div>
-
-        <div className="bankroll-stat">
-          <span>
-            Weekend anchor
-            <Tip label="Weekend anchor">
-              {`Camouflage protocol: the bigger Saturday bet on a televised match. ${WEEKEND_ANCHOR_PCT}% of each bookie's balance, rounded to the nearest 10.`}
-            </Tip>
+          <strong>{plan.mugExample.stake === null ? "—" : formatAmount(plan.mugExample.stake)}</strong>
+          <span className="bankroll-stat-hint">
+            {`25% of arb profit · one ${formatAmount(plan.stake)} arb at ${EXAMPLE_ARB_MARGIN_PCT}% makes ${formatAmount(plan.mugExample.profit)}`}
           </span>
-          <strong>{formatAmount(plan.weekendAnchor)}</strong>
-          <span className="bankroll-stat-hint">{WEEKEND_ANCHOR_PCT}% of bookie balance</span>
         </div>
 
         <div className="bankroll-stat">

@@ -70,7 +70,7 @@ export function buildMonths(rows, now, months) {
       free: columns.free,
       mug: columns.mug,
       left: round2(columns.arb.profit + columns.free.profit + columns.mug.profit),
-      // Mug cover, as Bookie Health defines it: mug cost as a share of arb profit (target 20-35%).
+      // Mug cover, as Bookie Health defines it: mug cost as a share of arb profit (keep under 35%).
       // Null when there is no arb profit to measure against.
       mugCover: columns.arb.profit > 0 ? Math.round((mugCost / columns.arb.profit) * 100) : null,
     };

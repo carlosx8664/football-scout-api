@@ -1,3 +1,4 @@
+import { mugStakeForProfit } from "../../shared/mug-plan.js";
 import { createContext, useContext } from "react";
 
 export const BANKROLL_STORAGE_KEY = "oddtor:bankroll-plan";
@@ -13,17 +14,10 @@ export const DEFAULT_STAKE = 2_000;
 /** Above this share of the bankroll, one arb is too big to recover from. */
 export const HIGH_RISK_PCT = 20;
 /**
- * Camouflage protocol: a bookie's risk algorithm looks at the account balance, not the arb size,
- * so the daily mug tax is 1% of a bookie balance and the weekend anchor 2.5%.
+ * Mug-bet rule (`shared/mug-plan.js`): on each day you place arbs, one mug bet per bookie used, at
+ * 25% of that day's locked-in arb profit there. The plan shows it for one arb at this margin.
  */
-export const MICRO_MUG_PCT = 1;
-export const WEEKEND_ANCHOR_PCT = 2.5;
-
-/** Mug stake for one bookie balance, snapped to the nearest 10 so it looks hand-picked. */
-export function mugStakeFor(balance: number, pct: number): number {
-  const raw = (Math.max(0, Number(balance) || 0) * Math.max(0, pct)) / 100;
-  return Math.max(10, Math.round(raw / 10) * 10);
-}
+export const EXAMPLE_ARB_MARGIN_PCT = 4.5;
 
 /** Both legs of one arb must be covered, so the float is 2× the stake. */
 export const FLOAT_MULTIPLE = 2;
@@ -104,10 +98,8 @@ export interface BankrollPlan {
   riskPct: number;
   /** True when one arb is more than HIGH_RISK_PCT of the bankroll. */
   highRisk: boolean;
-  /** Camouflage protocol: a small single most days. */
-  microMug: number;
-  /** Camouflage protocol: the bigger weekend bet. */
-  weekendAnchor: number;
+  /** Mug-bet rule, worked for one arb at EXAMPLE_ARB_MARGIN_PCT: its profit and the mug stake. */
+  mugExample: { profit: number; stake: number | null };
   /** How many arbs the bankroll can fund at once. */
   concurrency: number;
   /** Float needed to place both legs of one arb without running dry. */
@@ -140,8 +132,10 @@ export function computePlan(settings: BankrollSettings, walletCount = 1): Bankro
     stake,
     riskPct,
     highRisk: bankroll > 0 && stake > (bankroll * HIGH_RISK_PCT) / 100,
-    microMug: mugStakeFor(perWallet, MICRO_MUG_PCT),
-    weekendAnchor: mugStakeFor(perWallet, WEEKEND_ANCHOR_PCT),
+    mugExample: {
+      profit: round2((stake * EXAMPLE_ARB_MARGIN_PCT) / 100),
+      stake: mugStakeForProfit((stake * EXAMPLE_ARB_MARGIN_PCT) / 100),
+    },
     concurrency: stake > 0 ? Math.floor(bankroll / stake) : 0,
     minFloat: round2(stake * FLOAT_MULTIPLE),
     perWallet,

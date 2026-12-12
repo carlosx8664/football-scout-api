@@ -33,8 +33,9 @@ const pnlClass = (amount: number) =>
 const mugCover = (row: StatValues) =>
   row.arbPnl > 0 ? (Math.max(0, -row.muggyPnl) / row.arbPnl) * 100 : null;
 
+/** Under the 35% ceiling is fine, however low: cheap, normal-looking mug bets beat big losses. */
 const coverClass = (cover: number | null) =>
-  cover === null ? " none" : cover < 15 ? " low" : cover <= 35 ? " good" : " high";
+  cover === null ? " none" : cover <= 35 ? " good" : " high";
 
 const coverLabel = (cover: number | null) => (cover === null ? "—" : `${Math.round(cover)}%`);
 
@@ -154,8 +155,9 @@ const BookieHealthPanel = ({ simulation, refreshToken }: BookieHealthPanelProps)
       )}
 
       <p className="bookie-health-hint">
-        <strong>Mug cover</strong> is the mug cost as a share of arb profit — aim for 20–35%. Under
-        15% looks sharp to a bookie; over 35% is more camouflage than you need.
+        <strong>Mug cover</strong> is the mug cost as a share of arb profit. Keep it under 35%:
+        cheap, normal-looking mug bets beat big losses. One per bookie on each arb day, at 25% of
+        that day's arb profit, keeps a day positive even if they all lose.
       </p>
     </section>
   );

@@ -93,9 +93,8 @@
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
-.monthly-cover.low { color: #b45309; }
 .monthly-cover.good { color: #15803d; }
-.monthly-cover.high,
+.monthly-cover.high { color: #b45309; }
 .monthly-cover.none { color: var(--color-neutral-6); }
 .monthly-cover.none { font-weight: 600; }
 

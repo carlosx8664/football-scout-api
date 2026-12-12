@@ -16,9 +16,9 @@ const signed = (amount: number) =>
 const pnlClass = (amount: number) =>
   `monthly-pnl${amount < 0 ? " negative" : amount > 0 ? " positive" : ""}`;
 
-/** Same bands as Bookie Health's Cover column: aim for 20–35%. */
+/** Same bands as Bookie Health's Cover column: under the 35% ceiling is fine. */
 const coverClass = (cover: number | null) =>
-  cover === null ? " none" : cover < 15 ? " low" : cover <= 35 ? " good" : " high";
+  cover === null ? " none" : cover <= 35 ? " good" : " high";
 
 const monthLabel = (month: string) => {
   const date = new Date(`${month}-01T12:00:00Z`);
@@ -34,7 +34,7 @@ function summaryLine(row: MonthlyRow | undefined): string | null {
   if (!row) return null;
   if (row.arb.bets + row.free.bets + row.mug.bets === 0) return "Nothing settled yet this month.";
   if (row.mugCover !== null) {
-    return `This month mug bets have cost ${row.mugCover}% of your arb profit (aim for 20–35%), leaving ${signed(row.left)}.`;
+    return `This month mug bets have cost ${row.mugCover}% of your arb profit (keep it under 35%), leaving ${signed(row.left)}.`;
   }
   if (row.mug.profit < 0) {
     return `This month mug bets have cost ${formatAmount(-row.mug.profit)} with no arb profit to cover it yet.`;

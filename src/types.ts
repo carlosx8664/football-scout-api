@@ -275,6 +275,28 @@ export interface MonthlyScoreboardPayload {
   openMugBets: { bets: number; staked: number };
 }
 
+/** One bookie in today's mug-bet plan (`/api/mug-bets/plan`). */
+export interface MugPlanBookie {
+  bookie: string;
+  /** Arbs placed on this bookie today, open or settled. */
+  arbs: number;
+  /** Their locked-in profit (settled ones: the real result). */
+  arbProfit: number;
+  /** Mug bets already placed on this bookie today. */
+  mugsToday: number;
+  /** Suggested mug stake, or null when there was no arb profit today. */
+  stake: number | null;
+}
+
+export interface MugPlanPayload {
+  simulation: boolean;
+  from: string;
+  to: string;
+  sharePct: number;
+  minStake: number;
+  bookies: MugPlanBookie[];
+}
+
 export interface WalletsPayload {
   /** True when these rows came from `is_simulation = 1`. */
   simulation: boolean;

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { MICRO_MUG_PCT, computePlan, mugStakeFor, useBankroll } from "../lib/bankroll";
+import { MUG_MIN_STAKE } from "../../shared/mug-plan.js";
+import { fetchMugPlan } from "../lib/mugPlan";
 import { logArb } from "../lib/bets";
 import { formatAmount } from "../lib/wallets";
-import type { BetSport, Wallet, WalletsPayload } from "../types";
+import type { BetSport, MugPlanPayload, Wallet, WalletsPayload } from "../types";
 import "./MugBetsPanel.css";
 
 type Tab = "muggy" | "free";
@@ -30,16 +31,14 @@ interface MugBetsPanelProps {
  * they show up in Active Bets with the same Remove and Settle actions as arbs and their stakes
  * flow into liquidity, Momo and profit/loss like any other bet.
  */
-const MugBetsPanel = ({ simulation, wallets, onChanged }: MugBetsPanelProps) => {
-  const { settings } = useBankroll();
-  const plan = computePlan(settings, Math.max(wallets.length, 1));
+const MugBetsPanel = ({ simulation, refreshToken, wallets, onChanged }: MugBetsPanelProps) => {
   const [tab, setTab] = useState<Tab>("muggy");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const firstBookie = wallets[0]?.name ?? "";
-  const defaultStake = String(Math.max(1, Math.round(plan.microMug)));
+  const defaultStake = String(MUG_MIN_STAKE);
   const [muggy, setMuggy] = useState({
     bookie: "",
     sport: "football" as BetSport,
@@ -66,11 +65,31 @@ const MugBetsPanel = ({ simulation, wallets, onChanged }: MugBetsPanelProps) => 
   const hedgeBookie =
     free.hedgeBookie || wallets.find((wallet) => wallet.name !== freeBookie)?.name || "";
 
-  // The mug tax follows the bookie's own balance, which is what its risk algorithm sees.
-  const muggyWallet = wallets.find((wallet) => wallet.name === muggyBookie);
-  const muggyAnchor =
-    muggyWallet && muggyWallet.balance > 0 ? muggyWallet.balance : plan.perWallet;
-  const dailyMug = mugStakeFor(muggyAnchor, MICRO_MUG_PCT);
+  // Mug-bet rule: 25% of today's locked-in arb profit on this bookie (shared/mug-plan.js).
+  const [mugPlan, setMugPlan] = useState<{ key: string; payload: MugPlanPayload } | null>(null);
+  const planKey = simulation ? "sim" : "real";
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchMugPlan(simulation, controller.signal)
+      .then((payload) => setMugPlan({ key: planKey, payload }))
+      .catch(() => {
+        // Without the plan the form keeps the minimum stake; logging still works.
+      });
+    return () => controller.abort();
+  }, [simulation, refreshToken, planKey]);
+  const planRow =
+    mugPlan?.key === planKey
+      ? mugPlan.payload.bookies.find(
+          (row) => row.bookie.toLowerCase() === muggyBookie.toLowerCase(),
+        )
+      : undefined;
+  const dailyMug = planRow?.stake ?? MUG_MIN_STAKE;
+  const mugPlanNote = !mugPlan
+    ? null
+    : !planRow || !(planRow.arbProfit > 0)
+      ? `No arb on ${muggyBookie || "this bookie"} today, so no mug bet is needed.`
+      : `Today's arbs on ${planRow.bookie}: ${formatAmount(planRow.arbProfit)} locked-in profit → ${formatAmount(dailyMug)} mug bet (${mugPlan.payload.sharePct}%).` +
+        (planRow.mugsToday > 0 ? " Already placed today: no more needed." : "");
   /** True until the user types their own mug stake, which stops the balance-based auto-fill. */
   const [mugStakeAuto, setMugStakeAuto] = useState(true);
 
@@ -284,6 +303,8 @@ const MugBetsPanel = ({ simulation, wallets, onChanged }: MugBetsPanelProps) => 
               required
             />
           </label>
+
+          {mugPlanNote && <p className="mugbets-leg-note mugbets-field-wide">{mugPlanNote}</p>}
 
           <button type="submit" className="mugbets-add" disabled={busy}>
             {busy ? "Saving…" : "Log Muggy Acca"}

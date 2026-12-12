@@ -75,9 +75,10 @@ what the prices expected, and the net result, over the last 30 days in the selec
 The 🔃 button pulls a fresh batch. The **Slip** selector sizes it as a double, treble or 4-fold.
 **Add to SportyBet** opens the share slip and logs it; **Add to BetBoro** only logs it. Either
 action records those legs, so the next refresh ranks the next strongest picks instead of repeating
-them. The **Log to** selector chooses the real wallet or Simulation, and the stake defaults to the
-camouflage protocol — 1% of that mode's SportyBet wallet, rounded to the nearest 10 — so it moves
-with the balance; typing a number overrides it. When fewer than the chosen number of unused picks
+them. The **Log to** selector chooses the real wallet or Simulation. The slip defaults to a double and
+the stake to the mug-bet rule: 25% of today's locked-in arb profit on SportyBet, rounded down to 5
+(10 from GHS 50), at least GHS 5; the hint shows BetBoro's figure too and whether today's mug bet
+is already placed. One mug bet per bookie on each day you arb; typing a number overrides it. When fewer than the chosen number of unused picks
 are left, the panel says so and offers **Start today over**. Set `SMART_ACCA_GROQ_API_KEY` as a
 Cloudflare Pages secret (or in local `.dev.vars`) to enable it; the key is never sent to the
 extension.

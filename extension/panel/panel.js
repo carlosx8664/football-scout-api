@@ -5,7 +5,7 @@
  * will be typed, and starts a job over the extension message bus. Job state arrives as pushed
  * `AUTOBET_JOB` messages, so the panel never has to poll the worker.
  */
-import { allocateStakes, CAMOUFLAGE_MUG_PCT, camouflageStake, DEFAULT_SETTINGS } from '../shared/stakes.js';
+import { allocateStakes, DEFAULT_SETTINGS } from '../shared/stakes.js';
 import { fetchFeed } from '../shared/feed.js';
 import { ACCESS_ID_KEY, ACCESS_SECRET_KEY, dashboardFetch } from '../shared/auth.js';
 import { DASHBOARD_ORIGIN, isTrustedSender } from '../shared/guards.js';
@@ -87,7 +87,7 @@ const state = {
   smartAccaBusy: false,
   smartAccaLogged: false,
   smartAccaExhausted: false,
-  // The stake follows the camouflage default until the user types their own number.
+  // The stake follows the mug-bet rule (today's arb profit) until the user types their own number.
   smartAccaStakeAuto: true,
   tab: 'autobet',
 };
@@ -141,7 +141,7 @@ async function loadSettings() {
   const stored = await chrome.storage.local.get({
     ...DEFAULT_SETTINGS,
     smartAccaMode: 'real',
-    smartAccaLegs: '4',
+    smartAccaLegs: '2',
   });
   state.settings = { ...DEFAULT_SETTINGS, ...stored };
   ui.stakeInput.value = state.settings.totalStake;
@@ -1134,33 +1134,54 @@ function localDay() {
 
 const SMART_ACCA_BOOKIE = 'sportybet';
 
+/** The local midnight-to-midnight window, so "today" matches the user's own day. */
+function localDayWindow() {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { from: start.toISOString(), to: end.toISOString() };
+}
+
+const SMART_ACCA_MIN_STAKE = 5;
+
 /**
- * Defaults the stake to the camouflage protocol: 1% of the current mode's SportyBet wallet,
- * snapped to the nearest 10. Left alone once the user types their own stake.
+ * Defaults the stake to the mug-bet rule: on a day you place arbs, one mug bet per bookie you
+ * arbed with, at 25% of that day's locked-in arb profit there (rounded down to 5, or 10 from GHS
+ * 50). The box follows SportyBet, which the main button books; the hint names BetBoro's too.
+ * Left alone once the user types their own stake.
  */
 async function applySmartAccaDefaultStake() {
   if (!state.settings.apiBase) return;
   const simulation = ui.smartAccaMode.value === 'simulation';
   try {
-    const query = simulation ? '?simulation=1' : '?simulation=0';
-    const response = await apiFetch(`/api/wallets${query}`);
+    const { from, to } = localDayWindow();
+    const query = new URLSearchParams({ simulation: simulation ? '1' : '0', from, to });
+    const response = await apiFetch(`/api/mug-bets/plan?${query}`);
     if (!response.ok) return;
     const payload = await response.json().catch(() => null);
-    const wallet = (payload?.wallets ?? []).find((row) =>
-      String(row?.name ?? row?.bookmaker ?? '').toLowerCase().includes(SMART_ACCA_BOOKIE),
-    );
-    if (!wallet) return;
+    const bookies = Array.isArray(payload?.bookies) ? payload.bookies : [];
+    const share = Number(payload?.sharePct) || 25;
+    const find = (name) => bookies.find((row) => String(row?.bookie ?? '').toLowerCase().includes(name));
+    const sporty = find(SMART_ACCA_BOOKIE);
+    const boro = find('betboro');
 
-    const balance = Number(wallet.balance);
-    const stake = camouflageStake(balance, CAMOUFLAGE_MUG_PCT);
+    const describe = (label, row) => {
+      if (!row || !(Number(row.arbProfit) > 0)) return `${label}: no arb today, no mug bet needed`;
+      const done = Number(row.mugsToday) > 0 ? ' (already placed today)' : '';
+      return `${label}: GHS ${Number(row.arbProfit).toFixed(2)} arb profit → GHS ${Number(row.stake)}${done}`;
+    };
+
     if (state.smartAccaStakeAuto) {
+      const stake = Number(sporty?.stake) > 0 ? Number(sporty.stake) : SMART_ACCA_MIN_STAKE;
       ui.smartAccaStake.value = stake.toFixed(2);
       updateSmartAccaTotals();
     }
     ui.smartAccaStakeHint.hidden = false;
     ui.smartAccaStakeHint.textContent =
-      `Camouflage default: ${CAMOUFLAGE_MUG_PCT}% of the ${simulation ? 'simulation' : 'real'} ` +
-      `SportyBet wallet (GHS ${balance.toFixed(2)}) → GHS ${stake.toFixed(2)}.`;
+      `Mug bet = ${share}% of today's locked-in ${simulation ? 'simulation ' : ''}arb profit on that bookie, ` +
+      `rounded down to 5 (10 from GHS 50), at least GHS ${SMART_ACCA_MIN_STAKE}. ` +
+      `${describe('SportyBet', sporty)} · ${describe('BetBoro', boro)}. One per bookie per arb day.`;
   } catch {
     // No dashboard reachable yet; the typed stake stands.
   }
@@ -1502,7 +1523,7 @@ async function logSmartAccaBatch(bookie, legOdds = null, combinedOverride = null
     ...match,
     odds: oddsOf(match, index),
   })));
-  // The log debited the wallet, so re-derive the camouflage default.
+  // A mug bet was just placed: refresh the hint so it shows today's mug as done.
   applySmartAccaDefaultStake();
   loadSmartAccaRecord();
   return { mode: simulation ? 'simulation' : 'real', totalStake: Number(payload.totalStake), combinedOdds, tracked };
