@@ -27,6 +27,7 @@ import type {
 import ActiveBetsLedger from "./ActiveBetsLedger";
 import BankrollPlan from "./BankrollPlan";
 import BookieHealthPanel from "./BookieHealthPanel";
+import MonthlyScoreboard from "./MonthlyScoreboard";
 import CashFlowPanel from "./CashFlowPanel";
 import CommittedFloat from "./CommittedFloat";
 import MugBetsPanel from "./MugBetsPanel";
@@ -261,6 +262,7 @@ const WalletsDashboard = () => {
         <RebalancingHints payload={payload} error={error} loading={loading} />
         <CommittedFloat simulation={enabled} refreshToken={refreshToken} />
         <BookieHealthPanel simulation={enabled} refreshToken={refreshToken} />
+        <MonthlyScoreboard simulation={enabled} refreshToken={refreshToken} />
       </div>
       <aside className="right-sidebar wallets-aside">
         <ActiveBetsLedger

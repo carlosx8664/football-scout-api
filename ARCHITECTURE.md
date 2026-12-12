@@ -435,6 +435,8 @@ a fine-grained PAT.
 
 
 
+> **Added (2026-12-12): Monthly scoreboard.** `GET /api/history/monthly?simulation=&months=6` (read-only) groups non-cancelled History rows by UTC calendar month into arbs, free bets (`kind = 'free'` or `is_free_bet`) and mug bets (`kind = 'muggy'`), with "what's left" = all three added up and `mugCover` = mug cost ÷ arb profit, the same definition and 20–35% target as Bookie Health's Cover column. Months use History's own day rule, now in `shared/history-day.js` (moved unchanged from `functions/api/history.js`), so each month equals History's total for it. Open mug bets in `active_bets` are reported separately. `src/components/MonthlyScoreboard.tsx` sits under Bookie Health on Wallets and refreshes on the same `refreshToken`. The legacy `mug_bets` table is not read (empty in production; mug bets settle into History). Tests: `tests/history-monthly.test.js`.
+
 ## 25. Mug Tax Badge (advisory) — removed
 
 > Removed 2026-12-11: the badge changed nothing (arbs log freely), so `MugOwedBadge`, `src/lib/mugStatus.ts` and `functions/api/mug-status.js` were deleted. The simulation-mode banner went at the same time; the header toggle still shows the mode. The notes below are kept as history.

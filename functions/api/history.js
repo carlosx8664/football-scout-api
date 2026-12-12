@@ -11,23 +11,13 @@ import {
   loadMugBets,
   loadMugTotals,
 } from "../../shared/mug-bets.js";
+import { MATCH_DAY, MATCH_TIME_MS } from "../../shared/history-day.js";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 /** Monday of the current week (UTC), to match SQLite's date() output. */
 const WEEK_START = "date('now', '-' || ((strftime('%w', 'now') + 6) % 7) || ' days')";
 const MAX_ENTRIES = 500;
 
-/**
- * Which day a settled row belongs to. Arbs follow the match, so a late settlement stays on the
- * day the match was played. Mug bets (and free bets) are logged by hand with no fixture attached,
- * so they always follow the day they were placed (`logged_at`, then `settled_at` as a last resort).
- */
-const PLACED_TIME = "CAST(strftime('%s', COALESCE(logged_at, settled_at)) AS INTEGER) * 1000";
-const MATCH_TIME_MS = `CASE WHEN COALESCE(kind, 'arb') = 'arb'
-  THEN COALESCE(NULLIF(kickoff, 0), ${PLACED_TIME})
-  ELSE ${PLACED_TIME}
-END`;
-const MATCH_DAY = `date((${MATCH_TIME_MS}) / 1000, 'unixepoch')`;
 
 function toEntry(row) {
   const stakeA = row.bookie_a_stake === null ? null : round2(Number(row.bookie_a_stake));

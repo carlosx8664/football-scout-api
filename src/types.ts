@@ -246,6 +246,35 @@ export interface BookieStatsPayload {
   totals: Omit<BookieStat, "bookie" | "netFunding">;
 }
 
+/** One column of the monthly scoreboard: settled, non-cancelled History rows of one kind. */
+export interface MonthlyColumn {
+  bets: number;
+  won: number;
+  lost: number;
+  staked: number;
+  profit: number;
+}
+
+export interface MonthlyRow {
+  /** "2026-12" (UTC calendar month). */
+  month: string;
+  /** True for the month in progress. */
+  current: boolean;
+  arb: MonthlyColumn;
+  free: MonthlyColumn;
+  mug: MonthlyColumn;
+  /** Arb + free-bet + mug-bet profit. */
+  left: number;
+  /** Mug cost as a share of arb profit (%), as Bookie Health's Cover; null with no arb profit. */
+  mugCover: number | null;
+}
+
+export interface MonthlyScoreboardPayload {
+  simulation: boolean;
+  months: MonthlyRow[];
+  openMugBets: { bets: number; staked: number };
+}
+
 export interface WalletsPayload {
   /** True when these rows came from `is_simulation = 1`. */
   simulation: boolean;
