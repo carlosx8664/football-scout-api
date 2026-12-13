@@ -1,6 +1,7 @@
 // scripts/fetch-odds.js
 // Downloads football fixtures + odds from SportyBet, MSport and BetBoro into data/sportybet.json,
 // data/msport.json and data/betboro.json. BoltBet is off by default (data/boltbet.json).
+// MSport's bookings and corners come from its per-match detail page (see enrichMSportDetails).
 //
 //   node scripts/fetch-odds.js                 SportyBet, MSport and BetBoro
 //   node scripts/fetch-odds.js --with-boltbet  the three plus BoltBet
@@ -262,6 +263,84 @@ async function fetchMSportPage(lastEventId = null) {
   const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify([]) });
   if (!res.ok) throw new Error(`MSport HTTP ${res.status}`);
   return await res.json();
+}
+
+// MSport's list page carries only the main markets (1X2, goals, BTTS, double chance, DNB).
+// Bookings, corners and team totals are only on each match's detail page, so that is
+// fetched for the matches SportyBet prices bookings or corners on: the only ones where those
+// markets can make an arb. Capped, a few at a time, and a failed page keeps the list markets.
+// Asian handicap (16) is left out: MSport's handicap lines do not line up with SportyBet's in
+// find-arbs, so they produce false 100%+ arbs.
+const MSPORT_DETAIL_MARKETS = new Set([
+  '1', '10', '11', '18', '19', '20', '29', '69', '70', '91', '92', '139', '166',
+]);
+const MSPORT_DETAIL_MAX = 200;
+const MSPORT_DETAIL_CONCURRENCY = 4;
+
+async function fetchMSportDetail(eventId) {
+  const url = `https://www.msport.com/api/gh/facts-center/query/frontend/match/detail?eventId=${encodeURIComponent(eventId)}`;
+  const res = await fetch(url, {
+    headers: {
+      Accept: 'application/json',
+      apilevel: '2',
+      clientid: 'WEB',
+      Operid: '3',
+      Platform: 'WEB',
+      Origin: 'https://www.msport.com',
+      Referer: 'https://www.msport.com/gh/web/sports/list/Soccer',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36',
+    },
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const body = await res.json();
+  return Array.isArray(body?.data?.markets) ? body.data.markets : null;
+}
+
+/** Swaps in the detail page's markets (only those find-arbs reads) for the wanted matches. */
+async function enrichMSportDetails(ms, sportyTournaments) {
+  const wanted = new Set();
+  for (const t of sportyTournaments) {
+    for (const e of t.events || []) {
+      if ((e.markets || []).some((m) => String(m.id) === '139' || String(m.id) === '166')) {
+        wanted.add(e.eventId);
+      }
+    }
+  }
+
+  const targets = [];
+  for (const t of ms.data.tournaments) {
+    for (const e of t.events || []) if (wanted.has(e.eventId)) targets.push(e);
+  }
+  if (targets.length > MSPORT_DETAIL_MAX) {
+    console.log(`   ⚠️  ${targets.length} matches want MSport detail; fetching the first ${MSPORT_DETAIL_MAX}.`);
+    targets.length = MSPORT_DETAIL_MAX;
+  }
+
+  let enriched = 0;
+  let failed = 0;
+  for (let i = 0; i < targets.length; i += MSPORT_DETAIL_CONCURRENCY) {
+    const batch = targets.slice(i, i + MSPORT_DETAIL_CONCURRENCY);
+    await Promise.all(
+      batch.map(async (event) => {
+        try {
+          const markets = await fetchMSportDetail(event.eventId);
+          const kept = (markets || []).filter((m) => MSPORT_DETAIL_MARKETS.has(String(m.id)));
+          if (kept.length === 0) return;
+          event.markets = kept;
+          enriched++;
+        } catch {
+          failed++;
+        }
+      }),
+    );
+    if (i + MSPORT_DETAIL_CONCURRENCY < targets.length) await sleep(150);
+  }
+
+  const cov = marketCoverage(ms.data.tournaments);
+  console.log(
+    `   ✅ MSport detail: ${enriched}/${targets.length} matches enriched` +
+      `${failed ? ` (${failed} failed)` : ''}; bookings on ${cov.get('139') || 0}, corners on ${cov.get('166') || 0}.`,
+  );
 }
 
 async function fetchAllMSport() {
@@ -826,6 +905,9 @@ async function run() {
     try {
       console.log('🚀 Fetching MSport...');
       const ms = await fetchAllMSport();
+      if (MARKET_MODE !== '1x2' && sportyTournaments.length > 0) {
+        await enrichMSportDetails(ms, sportyTournaments);
+      }
       const msCount = ms.data.tournaments.reduce((s, t) => s + (t.events?.length || 0), 0);
       fs.writeFileSync(outFile('msport'), JSON.stringify(ms, null, 2));
       console.log(`✅ MSport: ${msCount} total matches saved.\n`);
