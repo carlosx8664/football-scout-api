@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { formatGhs } from "../lib/wallets";
 import "./ArbCalculator.css";
 
-const BOOKMAKERS = ["BoltBet", "SportyBet", "MSport", "BetBoro", "1xBet"];
+const BOOKMAKERS = ["SportyBet", "BetBoro", "1xBet", "MSport"];
 const ROUNDING_STEPS = [5, 10, 20, 50, 100];
 
 type LegIndex = 0 | 1;

@@ -7,8 +7,8 @@
 
 The app has three jobs:
 
-1. **Odds aggregation** — scrapes six bookmakers (SportyBet, MSport, BetBoro, BoltBet, BetPawa,
-   Soccabet), merges them into one fixture feed, and serves it as a match grid with best prices
+1. **Odds aggregation** — scrapes four bookmakers (SportyBet, MSport, BetBoro, 1xBet), merges
+   them into one fixture feed, and serves it as a match grid with best prices
    per outcome.
 2. **Arbitrage detection** — cross-references every bookmaker pair on every shared fixture, across
    1X2, Double Chance, Draw No Bet, Over/Under, BTTS, Asian Handicap, Corners, Bookings and more,
@@ -28,7 +28,7 @@ from real data by an `is_simulation` flag on every table.
 | UI | React 19 + TypeScript, Vite 8, React Router 7, hand-written CSS (no UI framework) |
 | Hosting | Cloudflare Pages with Pages Functions (`functions/`) |
 | Storage | Cloudflare **KV** (odds feeds, caches) + Cloudflare **D1** (SQLite: wallets, ledgers) |
-| Scraping | Node 20 + `axios` (fast books) + Playwright/Chromium (SPA books: BetPawa, Soccabet) |
+| Scraping | Node 20 `fetch` against each bookie's public JSON API (BetBoro also over its WebSocket) |
 | Scheduling | Cloudflare Cron Worker → GitHub Actions `workflow_dispatch` (every 15 min) |
 | Alerts | Telegram Bot API + Web Push (VAPID, `web-push`) |
 | AI | Free-tier vision (Gemini primary, OpenRouter fallback) for betslip OCR; DeepSeek only in the disabled match-analysis endpoint |
@@ -41,9 +41,8 @@ from real data by an `is_simulation` flag on every table.
 ┌─────────────────────────────────────────────────────────────────────┐
 │ GitHub Actions: odds-refresh.yml  (dispatched every 15 min)         │
 │                                                                     │
-│  fetch-odds.js ─┐                                                   │
-│  fetch-betpawa ─┼─→ data/*.json ─→ find-arbs.js ─→ public/arbs.json │
-│  fetch-soccabet┘                        │            data/arbs-     │
+│  fetch-odds.js ───→ data/*.json ─→ find-arbs.js ─→ public/arbs.json │
+│                                         │            data/arbs-     │
 │                                         │            history.json  │
 │  build-match-feed.js ─→ public/matches.json                         │
 │                                         │                           │
@@ -164,7 +163,7 @@ KV feed and skips the `feed-matches` upload if the new run has less than half as
 
 ### Scripts — `scripts/`
 
-`fetch-odds.js` (SportyBet/MSport/BetBoro/1xBet/BoltBet; MSport bookings and corners from its match pages; 1xBet league listings plus match pages for Cards and Corners) · `find-arbs.js` (scanner + explicit SportyBet
+`fetch-odds.js` (SportyBet/MSport/BetBoro/1xBet; MSport bookings and corners from its match pages; 1xBet league listings plus match pages for Cards and Corners) · `find-arbs.js` (scanner + explicit SportyBet
 Over/Under mapping + history + Telegram +
 push) · `build-match-feed.js` · `push-notify.js` (Web Push fan-out) · `generate-vapid-keys.js` ·
 plus debug/probe utilities (`probe-betboro.js`, `debug-sportybet-markets.js`, `check-*.js`,
@@ -200,11 +199,8 @@ a fine-grained PAT.
 ## 5. Current State — working
 
 **Pipeline (autonomous):**
-- Six bookmakers scraped every 15 minutes; SportyBet/MSport/BetBoro/BoltBet via axios, BetPawa and
-  Soccabet via Playwright.
-- BetPawa kickoffs parsed from the card (was a fake `Date.now()+1h`) — 51/51 resolved.
-- Soccabet integrated: canonical `sel` keys, `0`/`101` sentinel prices rejected, Google-fallback
-  deep links.
+- Four bookmakers scraped every 15 minutes: SportyBet, MSport, BetBoro and 1xBet (BoltBet, BetPawa
+  and Soccabet were removed on 2026-12-13).
 - Cross-bookie matching by `sr:match:` ID first, then `normalizeTeam(home)|normalizeTeam(away)` with
   a 2-hour kickoff tolerance (covers bucket edges).
 - Feeds published to KV on every refresh; arb history carried across runs.
@@ -250,11 +246,7 @@ a fine-grained PAT.
    to the weekly settled outlay.
 
 ### Coverage / data quality
-6. **BetPawa joins only ~5 fixtures**, **Soccabet ~4 of 10** — catalogue mismatch (Panama, Jamaica,
-   Vietnam, USL leagues the other books don't carry), not a timing bug. May improve at weekends.
-7. Soccabet currently emits **1X2 only**, so arb surface is small; deep links are Google fallbacks
-   until a real fixture URL is captured.
-8. Zero arbs on the board during testing; tightest near-miss was **−1.007%**, i.e. the 6-book spread
+6. Zero arbs on the board during testing; tightest near-miss was **−1.007%**, i.e. the 6-book spread
    sits inside a 1–2% overround. Expected for mid-week fixtures.
 
 ### Ops / environment
@@ -469,3 +461,9 @@ a fine-grained PAT.
 - **Joining.** 1xBet has no Sportradar ids, so `fetch-odds.js` ties each game to a SportyBet event (`shared/onexbet.js`: kickoff within 10 minutes, both teams agreeing, youth never against senior, exactly one candidate) and saves it under that `sr:match` id in `data/onexbet.json`; `find-arbs.js` then joins it like the others. Unmatched games are dropped.
 - **Rule difference.** 1xBet lets bets stand once 80 minutes are played; SportyBet and BetBoro void an abandoned match unless it is decided. Rare, but an abandoned match could settle one leg and void the other.
 - **Files.** New: `shared/onexbet.js`, `tests/onexbet.test.js`. Modified: `scripts/fetch-odds.js`, `scripts/find-arbs.js`, `shared/deeplinks.js` (`ONEXBET`, `BOOKMAKERS`, match link), `src/components/ArbCalculator.tsx`, `.github/workflows/odds-refresh.yml` (step name). Being in `BOOKMAKERS` gives 1xBet a wallet on the Wallets page (`ensureWallets`), no migration.
+
+## BoltBet, BetPawa and Soccabet removed; Betano and Betika looked at (2026-12-13)
+
+- **Removed.** None of the three offered bookings or corners, which is where the arbs come from; BoltBet had been off since early December and BetPawa/Soccabet since November. Their fetchers, loaders, deep links, match-feed hooks and debug scripts are gone, and they are out of `BOOKMAKERS`. Their D1 wallet rows stay (no migration): `loadWallets` hides a wallet whose bookie is no longer in `BOOKMAKERS` unless it still holds money.
+- **Betano and Betika not added.** Both have usable markets (Betano prices on its own and shares match ids with BetBoro; Betika carries Sportradar ids), but both refuse automated requests from the scraper (403 bot protection), so they are not scraped.
+- **Files.** Removed: `scripts/fetch-betpawa.js`, `scripts/fetch-soccabet.js`, `scripts/check-betpawa.js`, `scripts/dump-betpawa.js`, `scripts/test-scroll.js`, `betpawa-debug.html`, `data/betpawa.json`, `data/soccabet.json`. Modified: `scripts/fetch-odds.js`, `scripts/find-arbs.js`, `scripts/build-match-feed.js`, `shared/deeplinks.js`, `shared/wallets.js`, `shared/betslip-match.js`, `shared/betslip-prompt.js`, `src/components/ArbCalculator.tsx`, `.github/workflows/betbuilder-pool.yml` (comment), tests, `README.md`, `ARCHITECTURE.md`.

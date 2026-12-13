@@ -283,7 +283,7 @@ function toOddsArray(bookOdds) {
 
 /**
  * Words that add no identifying value when comparing team names across bookmakers. Covers the
- * club affixes in `shared/teams.js` plus the connectors BetPawa puts between them
+ * club affixes in `shared/teams.js` plus the connectors some books put between them
  * ("Atletico de Rafaela" -> {atletico, rafaela}).
  */
 const NAME_STOP_WORDS = new Set([
@@ -357,191 +357,6 @@ function toBookIds(entry) {
   const betboro = entry.bookIds?.betboro;
   if (!betboro?.betBoroId || !betboro.regionId || !betboro.competitionId) return null;
   return { betboro };
-}
-
-/** BoltBet's 1X2 market is `winner3`; other markets are not part of the feed. */
-function boltBetOneXTwo(event) {
-  const odds = { home: null, draw: null, away: null };
-
-  for (const market of Object.values(event?.betting?.markets ?? {})) {
-    if (market?.hidden || !market?.open || market.type !== "winner3") continue;
-    for (const [optionKey, option] of Object.entries(market.options ?? {})) {
-      if (option?.state !== "active" || !(optionKey in odds)) continue;
-      const price = Number(option.odds);
-      if (Number.isFinite(price) && price > 1) odds[optionKey] = price;
-    }
-  }
-
-  return odds;
-}
-
-/** BetPawa's dump already stores 1X2 as `odds.home` / `odds.draw` / `odds.away`. */
-function betPawaOneXTwo(event) {
-  const odds = {};
-
-  for (const key of ["home", "draw", "away"]) {
-    const price = Number(event?.odds?.[key]);
-    if (Number.isFinite(price) && price > 1) odds[key] = price;
-  }
-
-  return odds;
-}
-
-/**
- * Adds one bookmaker's 1X2 prices to an already-built match and re-derives the best price, so
- * the per-book breakdown can list every book that quotes the outcome.
- */
-function addBookQuotes(match, bookmaker, odds) {
-  const bookOdds = match?.book_odds;
-  if (!bookOdds || !odds) return false;
-
-  let added = false;
-
-  for (const { key } of OUTCOMES) {
-    const price = roundPrice(odds[key]);
-    const side = bookOdds[key];
-    if (price === null || !side) continue;
-
-    side.books = { ...side.books, [bookmaker]: price };
-    if (side.best === null || price > side.best) {
-      side.best = price;
-      side.bookmaker = bookmaker;
-    }
-    added = true;
-  }
-
-  if (!added) return false;
-
-  const best = OUTCOMES.map(({ key }) => bookOdds[key]?.best);
-  match.odds = best.every((price) => typeof price === "number")
-    ? OUTCOMES.map(({ label }, index) => ({ value: label, odd: best[index].toFixed(2) }))
-    : null;
-
-  return true;
-}
-
-/**
- * BoltBet and BetPawa have fixture ids but no Sportradar ids, so they cannot join the merge
- * above. They are attached to the built matches by team names instead; BoltBet is confirmed by
- * kickoff too, BetPawa's dump has no kickoff (it is today-only). Their 1X2 prices come along so
- * the breakdown shows every bookmaker we track.
- */
-async function attachBoltBetIds(matches, log) {
-  let json;
-  try {
-    json = JSON.parse(await readFile("data/boltbet.json", "utf8"));
-  } catch (error) {
-    // BoltBet is off by default (scripts/fetch-odds.js), so a missing file is the normal case.
-    if (error?.code === "ENOENT") log("BoltBet not fetched; skipping its fixture links.");
-    else log(`::warning::Skipping BoltBet fixture links: ${error.message}`);
-    return;
-  }
-
-  const events = [];
-  for (const event of json?.events ?? []) {
-    const fixture = event?.fixture;
-    const names = fixture?.translations?.en?.[0]?.values;
-    const startTime = new Date(fixture?.metadata?.startedAt ?? fixture?.startsAt ?? 0).getTime();
-    if (!fixture?.slug || !names?.home || !names?.away) continue;
-    if (!Number.isFinite(startTime) || startTime <= 0) continue;
-    events.push({
-      slug: fixture.slug,
-      home: names.home,
-      away: names.away,
-      startTime,
-      odds: boltBetOneXTwo(event),
-    });
-  }
-
-  const KICKOFF_TOLERANCE_MS = 2 * 60 * 60 * 1000;
-  let attached = 0;
-  let priced = 0;
-
-  for (const match of matches) {
-    const kickoff = new Date(match.fixture.date).getTime();
-    let best = null;
-    let bestScore = 0;
-
-    for (const event of events) {
-      if (Math.abs(event.startTime - kickoff) > KICKOFF_TOLERANCE_MS) continue;
-      const score =
-        (similarity(match.teams.home.name, event.home) +
-          similarity(match.teams.away.name, event.away)) /
-        2;
-      if (score > bestScore) {
-        best = event;
-        bestScore = score;
-      }
-    }
-
-    if (best && bestScore >= MERGE_THRESHOLD) {
-      match.book_ids = { ...(match.book_ids ?? {}), boltbet: { boltbetSlug: best.slug } };
-      if (addBookQuotes(match, "BoltBet", best.odds)) priced += 1;
-      attached += 1;
-    }
-  }
-
-  log(`BoltBet fixture links: ${attached}/${matches.length} (${priced} with 1X2 prices).`);
-}
-
-async function attachBetPawaIds(matches, log) {
-  let json;
-  try {
-    json = JSON.parse(await readFile("data/betpawa.json", "utf8"));
-  } catch (error) {
-    log(`::warning::Skipping BetPawa fixture links: ${error.message}`);
-    return;
-  }
-
-  const events = [];
-  for (const event of json?.events ?? []) {
-    const id = String(event?.eventId ?? "").replace(/^betpawa:/, "");
-    if (!/^\d+$/.test(id) || !event?.home || !event?.away) continue;
-    events.push({
-      id,
-      home: event.home,
-      away: event.away,
-      odds: betPawaOneXTwo(event),
-    });
-  }
-
-  // The dump has no kickoff, so a name match has to be unambiguous: a stray pairing would send
-  // the user to the wrong fixture page. It only holds today + tomorrow at fetch time, which is
-  // the feed window itself, so every built match is a candidate.
-  const candidates = matches;
-  const taken = new Set();
-  let attached = 0;
-  let priced = 0;
-
-  for (const event of events) {
-    let best = null;
-    let bestScore = 0;
-    let runnerUp = 0;
-
-    for (const match of candidates) {
-      if (taken.has(match.fixture.id)) continue;
-      const score =
-        (similarity(match.teams.home.name, event.home) +
-          similarity(match.teams.away.name, event.away)) /
-        2;
-      if (score > bestScore) {
-        runnerUp = bestScore;
-        best = match;
-        bestScore = score;
-      } else if (score > runnerUp) {
-        runnerUp = score;
-      }
-    }
-
-    if (best && bestScore >= 0.8 && bestScore - runnerUp >= 0.1) {
-      best.book_ids = { ...(best.book_ids ?? {}), betpawa: { betpawaId: event.id } };
-      if (addBookQuotes(best, "BetPawa", event.odds)) priced += 1;
-      taken.add(best.fixture.id);
-      attached += 1;
-    }
-  }
-
-  log(`BetPawa fixture links: ${attached}/${candidates.length} (${priced} with 1X2 prices).`);
 }
 
 const ANALYSIS_SYSTEM_PROMPT = [
@@ -701,7 +516,7 @@ async function main() {
     console.log(
       "Usage: node scripts/build-match-feed.js [--days 2] [--out public/matches.json] [--pool-out path] [--prev path] [--suffix=-horizon] [--no-ai]\n\n" +
         "Reads data/sportybet.json, data/msport.json and data/betboro.json for fixtures and odds,\n" +
-        "plus data/boltbet.json for its fixture-page ids. Missing optional source files are skipped.\n" +
+        "Missing optional source files are skipped.\n" +
         "`--prev` points at the feed the last run published; its in-play fixtures are carried over.\n" +
         "Optional env: DEEPSEEK_API_KEY, DEEPSEEK_MODEL",
     );
@@ -907,7 +722,6 @@ async function main() {
     }
   }
 
-  await attachBoltBetIds(matches, log);
   if (matches.length === 0) {
     log(`::warning::No fixtures in the sync window; leaving ${values.out} untouched.`);
     return;

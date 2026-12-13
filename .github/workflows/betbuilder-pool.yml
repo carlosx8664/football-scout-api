@@ -44,7 +44,6 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      # BoltBet is deliberately skipped: its dump is ~120 MB and the pool never uses its ids.
       - name: Fetch bookmaker dumps
         run: |
           node scripts/fetch-odds.js --days="$DAYS" --only=sportybet

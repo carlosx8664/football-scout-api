@@ -76,7 +76,7 @@ export const SYSTEM_PROMPT = [
   "8. leagueHint / kickoffHint: league name and kickoff date or time if printed for that match,",
   "   otherwise null.",
   "9. Ignore where the slip came from. The user is converting it to our local bookmakers",
-  "   (SportyBet, MSport, BetPawa, BoltBet, BetBoro), so always set bookmaker to null and",
+  "   (SportyBet, MSport, BetBoro, 1xBet), so always set bookmaker to null and",
   "   never warn about a missing or unreadable brand.",
   "10. warnings: list anything that undermines accuracy (cropped rows, unreadable text, ambiguous",
   "    grouping). Empty array when the slip is clean.",

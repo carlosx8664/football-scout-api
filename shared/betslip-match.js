@@ -12,7 +12,7 @@
  *     leg       the original extracted leg
  *     match     the matches.json fixture it resolved to
  *     flipped   true when the slip printed the teams in the opposite order to the feed
- *     links     { sportybet, msport, betpawa, boltbet, betboro } deep links (null when not
+ *     links     { sportybet, msport, betboro } deep links (null when not
  *               buildable) — the local books the slip is converted to
  *
  * Each `unresolved` entry:
@@ -313,8 +313,6 @@ export function buildLinks(match) {
     away: match?.teams?.away?.name ?? null,
     league: match?.league?.name ?? null,
     ...(match?.book_ids?.betboro ?? {}),
-    ...(match?.book_ids?.boltbet ?? {}),
-    ...(match?.book_ids?.betpawa ?? {}),
   };
 
   // The two books a slip can actually be loaded into: SportyBet through its booking API, BetBoro

@@ -60,9 +60,7 @@ functions/api/active-bets.js  POST /api/active-bets - log a two-leg arb into the
 functions/api/active-bets/[id]/settle.js  POST - settle a bet, move the result to history
 functions/api/history.js      GET /api/history - settled arbs by date range + weekly outlay
 migrations/                    D1 schema + seed (wallets, active_bets, history, wallet_transfers)
-scripts/fetch-odds.js          Scrapes SportyBet / MSport / BetBoro into data/*.json (BoltBet opt-in: --with-boltbet)
-scripts/fetch-betpawa.js       Playwright scrape of BetPawa, incl. kickoff parsing -> data/betpawa.json
-scripts/fetch-soccabet.js      Playwright + socket capture of Soccabet (isd.js) -> data/soccabet.json
+scripts/fetch-odds.js          Scrapes SportyBet / MSport / BetBoro / 1xBet into data/*.json
 scripts/find-arbs.js           Cross-bookie arbitrage scanner
 scripts/build-match-feed.js    Merges bookmaker dumps into public/matches.json
 src/App.tsx                    Route switch, feed loading, upcoming + league filters
@@ -175,9 +173,7 @@ The flag is honoured only on `localhost`, `127.0.0.1` and `[::1]`. Middleware te
 Actions → **Odds refresh** → *Run workflow*, or locally:
 
 ```bash
-node scripts/fetch-odds.js            # data/sportybet.json, data/msport.json, …
-node scripts/fetch-betpawa.js         # data/betpawa.json (Playwright)
-node scripts/fetch-soccabet.js        # data/soccabet.json (Playwright)
+node scripts/fetch-odds.js            # data/sportybet.json, data/msport.json, data/betboro.json, data/onexbet.json
 node scripts/find-arbs.js             # public/arbs.json
 node scripts/build-match-feed.js --no-ai   # public/matches.json
 ```
@@ -247,7 +243,7 @@ Other scripts: `npm run build`, `npm run lint`, `npm run deploy`.
       "teams": { "home": { "name": "...", "logo": "..." }, "away": { "name": "...", "logo": "..." } },
       "goals": null,
       "odds": [{ "value": "Home", "odd": "1.80" }],
-      "book_odds": { "home": { "books": { "SportyBet": 1.80, "MSport": 1.85, "BetBoro": 1.78, "BoltBet": 1.90, "BetPawa": 1.82 }, "best": 1.90, "bookmaker": "BoltBet" } },
+      "book_odds": { "home": { "books": { "SportyBet": 1.80, "MSport": 1.85, "BetBoro": 1.78 }, "best": 1.85, "bookmaker": "MSport" } },
       "ai_analysis": null
     }
   ]
@@ -257,7 +253,7 @@ Other scripts: `npm run build`, `npm run lint`, `npm run deploy`.
 The client tries `/api/matches` first, then falls back to `/matches.json`, so a deployment
 without KV data still renders.
 
-## Match feed (SportyBet + MSport + BetBoro + BoltBet + BetPawa)
+## Match feed (SportyBet + MSport + BetBoro)
 
 The match feed is generated from the bookmaker snapshots:
 
@@ -271,9 +267,6 @@ npm run build:matches   # node scripts/build-match-feed.js [--days 2] [--no-ai]
 - Joins the same fixture across bookmakers on the Sportradar id (`sr:match:…`), which all three
   quote. League + kickoff + team-name similarity ("Nottm Forest" vs "Nottingham Forest") is only
   a fallback for events without an id.
-- Attaches BoltBet and BetPawa 1X2 prices after the merge (they carry no Sportradar id, so they
-  are joined by team names; BoltBet is also confirmed by kickoff). Every book that quotes an
-  outcome ends up in the breakdown, not just the three with Sportradar ids.
 - Emits the best price per outcome plus a `book_odds` block. Each outcome carries
   `{ books: { <bookmaker>: price }, best, bookmaker }`, so the hover breakdown lists however many
   books quote it while the tile always shows the best price. Adding a book recalculates `best`
@@ -420,13 +413,10 @@ first vision-looking model the key lists, and the error names the model when not
 late under load) and publishes straight to KV, so the site never redeploys to update odds:
 
 1. Restore `feed-arbs-history` from KV into `data/arbs-history.json`
-2. `node scripts/fetch-odds.js` → `data/sportybet.json`, `data/msport.json`, `data/betboro.json` (BoltBet is off by
-   default; `--with-boltbet` turns it back on, see the note at the top of the script)
-3. `node scripts/fetch-betpawa.js` → `data/betpawa.json` (Playwright; real kickoffs parsed from the card)
-4. `node scripts/fetch-soccabet.js` → `data/soccabet.json` (Playwright + socket; `continue-on-error` so a bad capture keeps the last snapshot)
-5. `node scripts/find-arbs.js --alert-min=1.5` → `public/arbs.json` (with `arbs` + `history`) and `data/arbs-history.json`
-6. `node scripts/build-match-feed.js --no-ai` → `public/matches.json`
-7. The files are `PUT` into KV as `feed-matches`, `feed-arbs` and `feed-arbs-history`
+2. `node scripts/fetch-odds.js` → `data/sportybet.json`, `data/msport.json`, `data/betboro.json`, `data/onexbet.json`
+3. `node scripts/find-arbs.js --alert-min=1.5` → `public/arbs.json` (with `arbs` + `history`) and `data/arbs-history.json`
+4. `node scripts/build-match-feed.js --no-ai` → `public/matches.json`
+5. The files are `PUT` into KV as `feed-matches`, `feed-arbs` and `feed-arbs-history`
 
 Alerts: `find-arbs.js` only messages Telegram for arbs graded above the alert floor
 (`--alert-min`, default 1.5%). Anything lower, or flagged as a palpable error (>7%), stays in

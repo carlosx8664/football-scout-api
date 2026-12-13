@@ -4,7 +4,6 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   BETBORO,
-  BOLTBET,
   MSPORT,
   ONEXBET,
   SPORTY,
@@ -30,13 +29,10 @@ const FILE_SUFFIX = opt('suffix', '');
 const SPORTY_FILE = path.join(DATA_DIR, `sportybet${FILE_SUFFIX}.json`);
 const MSPORT_FILE = path.join(DATA_DIR, `msport${FILE_SUFFIX}.json`);
 const BETBORO_FILE = path.join(DATA_DIR, `betboro${FILE_SUFFIX}.json`);
-const BOLTBET_FILE = path.join(DATA_DIR, `boltbet${FILE_SUFFIX}.json`);
 const ONEXBET_FILE = path.join(DATA_DIR, `onexbet${FILE_SUFFIX}.json`);
 const OUT_FILE = path.resolve(__dirname, '..', 'public', opt('out', `arbs${FILE_SUFFIX}.json`));
 
 const HISTORY_FILE = path.resolve(DATA_DIR, opt('history', 'arbs-history.json'));
-/** BoltBet is off by default; `--with-boltbet` reads data/boltbet.json again. */
-const WITH_BOLTBET = argv.includes('--with-boltbet');
 /** Set when the early KV publish did not happen, so the workflow re-uploads `feed-arbs` once. */
 const KV_PENDING_MARKER = path.join(DATA_DIR, '.arbs-kv-pending');
 
@@ -1080,180 +1076,6 @@ function loadOneXBet(file) {
   return { events, typeCounts };
 }
 
-function loadBoltBet(file) {
-  if (!fs.existsSync(file)) return { events: new Map(), typeCounts: {} };
-  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const events = new Map();
-  const typeCounts = {};
-
-  for (const e of raw.events ?? []) {
-    if (!e.fixture || !e.betting || !e.betting.markets) continue;
-
-    const sel = {};
-    const add = (key, price) => {
-      if (!key || price === null || price <= 1 || key in sel) return;
-      sel[key] = price;
-      const type = key.split(':')[0];
-      typeCounts[type] = (typeCounts[type] ?? 0) + 1;
-    };
-
-    for (const [marketKey, m] of Object.entries(e.betting.markets)) {
-      if (m.hidden || !m.open) continue;
-      const hp = m.params?.hp ? parseFloat(m.params.hp) : null;
-
-      for (const [optionKey, option] of Object.entries(m.options ?? {})) {
-        if (option.state !== 'active') continue;
-        const odds = num(option.odds);
-        
-        if (m.type === 'winner3') {
-          if (optionKey === 'home') add('1X2:H', odds);
-          if (optionKey === 'draw') add('1X2:D', odds);
-          if (optionKey === 'away') add('1X2:A', odds);
-        } else if (m.type === '1005499') {
-          if (optionKey === 'home_or_draw') add('DC:1X', odds);
-          if (optionKey === 'home_or_away') add('DC:12', odds);
-          if (optionKey === 'draw_or_away') add('DC:X2', odds);
-        } else if (m.type === '1005500' && hp !== null) {
-          if (optionKey === 'over') add(`OU:${hp}:O`, odds);
-          if (optionKey === 'under') add(`OU:${hp}:U`, odds);
-        } else if (m.type === '1005501' && hp !== null) {
-          if (optionKey === 'over') add(`TEAM_OU:H:${hp}:O`, odds);
-          if (optionKey === 'under') add(`TEAM_OU:H:${hp}:U`, odds);
-        } else if (m.type === '1005502' && hp !== null) {
-          if (optionKey === 'over') add(`TEAM_OU:A:${hp}:O`, odds);
-          if (optionKey === 'under') add(`TEAM_OU:A:${hp}:U`, odds);
-        } else if (m.type === '1005508') {
-          if (optionKey === 'yes') add('BTTS:Y', odds);
-          if (optionKey === 'no') add('BTTS:N', odds);
-        } else if (m.type === '1005503' && hp !== null) {
-          if (optionKey === 'home') add(`AH:${hp}:H`, odds);
-          if (optionKey === 'away') add(`AH:${hp}:A`, odds);
-        }
-      }
-    }
-
-    const home = e.fixture.translations?.en?.[0]?.values?.home ?? '';
-    const away = e.fixture.translations?.en?.[0]?.values?.away ?? '';
-    const kickoff = new Date(e.fixture.metadata?.startedAt ?? e.fixture.startsAt).getTime();
-
-    if (!home || !away) continue;
-
-    events.set(e.fixture.uuid, {
-      eventId: e.fixture.uuid,
-      home,
-      away,
-      kickoff,
-      tournament: 'BoltBet',
-      notStarted: e.fixture.state === 'active',
-      sel,
-      raw: { uuid: e.fixture.uuid, boltbetSlug: e.fixture.slug },
-    });
-  }
-  return { events, typeCounts };
-}
-
-function loadBetPawa(file) {
-  if (!fs.existsSync(file)) return { events: new Map(), typeCounts: {} };
-  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const events = new Map();
-  const typeCounts = {};
-
-  for (const e of raw.events ?? []) {
-    if (!e.eventId || !e.home || !e.away || !e.odds) continue;
-
-    const sel = {};
-    const add = (key, price) => {
-      if (!key || price === null || price <= 1 || key in sel) return;
-      sel[key] = price;
-      const type = key.split(':')[0];
-      typeCounts[type] = (typeCounts[type] ?? 0) + 1;
-    };
-
-    const o = e.odds;
-    add('1X2:H', o.home);
-    add('1X2:D', o.draw);
-    add('1X2:A', o.away);
-
-    add('DC:1X', o.dc1x);
-    add('DC:12', o.dc12);
-    add('DC:X2', o.dcx2);
-
-    add('BTTS:Y', o.bttsYes);
-    add('BTTS:N', o.bttsNo);
-
-    for (const [label, price] of Object.entries(o)) {
-      const mt = label.match(/^(Over|Under)\s+(\d+(?:\.\d+)?)$/i);
-      if (mt) {
-        const line = mt[2];
-        if (line.endsWith('.5')) {
-          add(`OU:${line}:${mt[1].toLowerCase() === 'over' ? 'O' : 'U'}`, price);
-        }
-      }
-    }
-
-    if (Object.keys(sel).length === 0) continue;
-
-    events.set(e.eventId, {
-      eventId: e.eventId,
-      home: e.home,
-      away: e.away,
-      // Real kickoff written by fetch-betpawa.js; the old Date.now() guess only remains as a
-      // fallback for snapshots captured before that fix.
-      kickoff: Number(e.kickoff) > 0 ? Number(e.kickoff) : Date.now() + 3600000,
-      tournament: 'BetPawa',
-      notStarted: true,
-      sel,
-      raw: { eventId: e.eventId },
-    });
-  }
-  return { events, typeCounts };
-}
-
-/**
- * Soccabet — pre-match snapshot from `scripts/fetch-soccabet.js` (isd.js + socket).
- *
- * Already in canonical `sel` keys (`1X2:H`, `BTTS:Y`, `OU:2.5:O`, …), so no re-mapping here.
- * isd.js publishes `0` and `101` sentinel prices for suspended/hidden markets: anything at or
- * below 1, or at 101+, is dropped so it can never produce a phantom arb.
- */
-function loadSoccabet(file) {
-  if (!fs.existsSync(file)) return { events: new Map(), typeCounts: {} };
-  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const events = new Map();
-  const typeCounts = {};
-
-  for (const e of raw.events ?? []) {
-    if (!e.eventId || !e.home || !e.away || !e.sel) continue;
-    if (e.isLive) continue;
-
-    const sel = {};
-    for (const [key, value] of Object.entries(e.sel)) {
-      const price = num(value);
-      if (price === null || price <= 1 || price >= 101) continue;
-      sel[key] = price;
-      const type = key.split(':')[0];
-      typeCounts[type] = (typeCounts[type] ?? 0) + 1;
-    }
-
-    if (Object.keys(sel).length === 0) continue;
-
-    const kickoff = Number(e.kickoff);
-    if (!Number.isFinite(kickoff)) continue;
-
-    events.set(e.eventId, {
-      eventId: e.eventId,
-      home: e.home,
-      away: e.away,
-      kickoff,
-      tournament: e.league ?? 'Soccabet',
-      notStarted: true,
-      sel,
-      raw: { soccabetId: e.soccabetId, code: e.code, league: e.league },
-    });
-  }
-  return { events, typeCounts };
-}
-
 // ============================================================================
 // Arb Evaluation
 // ============================================================================
@@ -1456,16 +1278,12 @@ async function main() {
   const msport = loadBookie(MSPORT_FILE, MSPORT);
   const betboro = loadBetBoro(BETBORO_FILE);
   const onexbet = loadOneXBet(ONEXBET_FILE);
-  // BoltBet is opt-in (see scripts/fetch-odds.js): a stale local data/boltbet.json must not
-  // produce arbs against prices that are no longer fetched.
-  const boltbet = WITH_BOLTBET ? loadBoltBet(BOLTBET_FILE) : null;
 
   const sources = [
     { name: SPORTY, book: sporty },
     { name: MSPORT, book: msport },
     { name: BETBORO, book: betboro },
     { name: ONEXBET, book: onexbet },
-    ...(boltbet ? [{ name: BOLTBET, book: boltbet }] : []),
   ];
 
   for (const { name, book } of sources) {
@@ -1512,7 +1330,7 @@ async function main() {
         fixture = fixturesByTeam.get(teamKey);
       }
       // 3. Team names within the kickoff tolerance (covers bucket edges and books with
-      //    slightly different start times, which is how Soccabet usually lines up).
+      //    slightly different start times).
       else {
         fixture =
           (fixturesByName.get(nameKey) ?? []).find(

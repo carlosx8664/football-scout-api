@@ -79,8 +79,6 @@ function makeWorkspace() {
   fs.copyFileSync(path.join(ROOT, "package.json"), path.join(dir, "package.json"));
   fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(dir, "node_modules"), "junction");
   fs.writeFileSync(path.join(dir, "fake-fetch.mjs"), FAKE_FETCH);
-  // A stale BoltBet dump must be ignored now that BoltBet is opt-in.
-  fs.writeFileSync(path.join(dir, "data", "boltbet.json"), JSON.stringify({ events: [] }));
   return dir;
 }
 

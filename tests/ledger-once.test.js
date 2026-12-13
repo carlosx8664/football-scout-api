@@ -362,3 +362,27 @@ describe("Stage 5 server-side checks", () => {
     assert.equal(count("SELECT count(*) AS n FROM history"), 0);
   });
 });
+
+describe("bookies dropped from the list", () => {
+  test("their empty wallets are hidden, but a wallet still holding money stays", async () => {
+    // The early migrations created wallets for every bookie of the time, BoltBet and BetPawa too.
+    for (const [name, money] of [
+      ["BoltBet", 0],
+      ["BetPawa", 40],
+    ]) {
+      db.sqlite
+        .prepare(
+          `INSERT INTO wallets (id, bookie_name, balance, is_simulation) VALUES (?, ?, ?, 1)
+           ON CONFLICT (bookie_name, is_simulation) DO UPDATE SET balance = excluded.balance`,
+        )
+        .run(`sim-${name.toLowerCase()}`, name, money);
+    }
+
+    const names = (await walletPayload(db, true)).wallets.map((wallet) => wallet.name);
+    assert.ok(!names.includes("BoltBet"));
+    assert.ok(names.includes("BetPawa"), "money left in a dropped bookie must stay visible");
+    for (const kept of ["SportyBet", "MSport", "BetBoro", "1xBet"]) {
+      assert.ok(names.includes(kept), kept);
+    }
+  });
+});

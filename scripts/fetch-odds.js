@@ -1,24 +1,11 @@
 // scripts/fetch-odds.js
-// Downloads football fixtures + odds from SportyBet, MSport and BetBoro into data/sportybet.json,
-// data/msport.json and data/betboro.json. BoltBet is off by default (data/boltbet.json).
-// MSport's bookings and corners come from its per-match detail page (see enrichMSportDetails).
-// 1xBet goes to data/onexbet.json, tied to SportyBet's match ids (see fetchOneXBet); it needs
-// SportyBet in the same run.
+// Downloads football fixtures + odds into data/: SportyBet, MSport, BetBoro and 1xBet
+// (sportybet.json, msport.json, betboro.json, onexbet.json). MSport's bookings and corners come
+// from its per-match detail page (see enrichMSportDetails). 1xBet is tied to SportyBet's match
+// ids (see fetchOneXBet), so it needs SportyBet in the same run.
 //
-//   node scripts/fetch-odds.js                 SportyBet, MSport and BetBoro
-//   node scripts/fetch-odds.js --with-boltbet  the three plus BoltBet
-//   node scripts/fetch-odds.js --only=boltbet  just one (sportybet | msport | betboro | onexbet | boltbet)
-//
-// BoltBet was switched off in December 2026: no account there, its slips cannot be autofilled, and
-// a complete fetch would add a minute or more to every run. Notes for reviving it:
-// - The events API moved to .../distributor/api/cacheable-public/organizations/<org>/events
-//   (the old .../distributor/api/organizations/... path returns 404). Same query parameters.
-// - cursor.limit is capped at 100 ("invalid limit" above that) and no paging parameter was found,
-//   so the 4 x 100 chunks below miss most fixtures; page by moving filter.closesAt.from forward
-//   to the last event's closesAt and dedupe on fixture.uuid.
-// - view=full is about 21 MB per 100 events; strip unused markets before saving.
-// - find-arbs.js must read team names from the translations entry with type 'team' (no longer
-//   always the first) and fall back to fixture.closesAt for kickoff (metadata.startedAt is gone).
+//   node scripts/fetch-odds.js                 every bookie
+//   node scripts/fetch-odds.js --only=msport   just one (sportybet | msport | betboro | onexbet)
 //   node scripts/fetch-odds.js --betboro-comps=403,84,526   only those BetBoro competitions
 
 import fs from 'fs';
@@ -951,64 +938,10 @@ async function fetchOneXBet(sportyTournaments) {
 }
 
 // ============================================================================
-// BoltBet
-// ============================================================================
-async function fetchAllBoltBet() {
-  const headers = {
-    'accept': 'application/json, text/plain, */*',
-    'accept-language': 'en-US,en;q=0.9',
-    'origin': 'https://eu01.sportsbook.adv.bet',
-    'referer': 'https://eu01.sportsbook.adv.bet/',
-    'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0',
-    'x-website-id': '17e5b1b7-bb38-d332-4e2f-f1fde542b6b9'
-  };
-
-  let allEvents = [];
-  const chunks = 4;
-  const chunkMs = (WINDOW_DAYS * 24 * 60 * 60 * 1000) / chunks;
-
-  for (let i = 0; i < chunks; i++) {
-    const chunkStart = NOW + (i * chunkMs);
-    const chunkEnd = NOW + ((i + 1) * chunkMs);
-
-    const fromDate = new Date(chunkStart).toISOString().split('.')[0] + 'Z';
-    const toDate = new Date(chunkEnd).toISOString().split('.')[0] + 'Z';
-
-    const url = `https://sportsbook-eu01-backend.advbet.com/distributor/api/organizations/17e5b1b7-bb38-d332-4e2f-f1fde542b6b9/events?filter.sports=football&filter.types=match&filter.closesAt.from=${fromDate}&filter.closesAt.to=${toDate}&sortBy=closes_at&sortBy=tournament&cursor.limit=100&view=full`;
-
-    console.log(`📄 BoltBet chunk ${i + 1}/${chunks} (${fromDate} to ${toDate})...`);
-    const res = await fetch(url, { method: 'GET', headers });
-
-    if (!res.ok) {
-      console.log(`   ⚠️ Chunk ${i + 1} failed with HTTP ${res.status}`);
-      continue;
-    }
-
-    const data = await res.json();
-    const events = data.result || [];
-
-    let added = 0;
-    for (const e of events) {
-      if (e.fixture && !allEvents.some(existing => existing.fixture.uuid === e.fixture.uuid)) {
-        allEvents.push(e);
-        added++;
-      }
-    }
-
-    console.log(`   → chunk ${i + 1}: ${events.length} events (${added} new, ${allEvents.length} total)`);
-    await sleep(500);
-  }
-
-  return { events: allEvents };
-}
-
-// ============================================================================
 // Main
 // ============================================================================
 const ONLY = opt('only', 'all');
 const want = (name) => ONLY === 'all' || ONLY === name;
-/** BoltBet is opt-in: see the note at the top of this file. */
-const WITH_BOLTBET = process.argv.includes('--with-boltbet');
 
 async function run() {
   const outputDir = path.join(__dirname, '..', 'data');
@@ -1121,17 +1054,6 @@ async function run() {
       } catch (e) {
         console.error('❌ 1xBet fetch failed:', e.message, '\n');
       }
-    }
-  }
-
-  if (want('boltbet') && (ONLY === 'boltbet' || WITH_BOLTBET)) {
-    try {
-      console.log('🚀 Fetching BoltBet...');
-      const bb = await fetchAllBoltBet();
-      fs.writeFileSync(outFile('boltbet'), JSON.stringify({ events: bb.events }, null, 2));
-      console.log(`✅ BoltBet: ${bb.events.length} total matches saved.\n`);
-    } catch (e) {
-      console.error('❌ BoltBet fetch failed:', e.message, '\n');
     }
   }
 

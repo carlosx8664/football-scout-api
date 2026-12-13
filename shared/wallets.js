@@ -189,7 +189,12 @@ export async function loadWallets(db, simulation) {
     .bind(modeValue(simulation))
     .all();
 
-  return (results ?? []).map(toWallet);
+  // Bookies dropped from BOOKMAKERS keep their D1 rows; they are hidden here unless money is
+  // still sitting in one, so nothing with a balance ever disappears from the page.
+  const current = new Set(BOOKMAKERS.map((name) => name.toLowerCase()));
+  return (results ?? [])
+    .filter((row) => current.has(String(row.bookie_name).toLowerCase()) || Number(row.balance) !== 0)
+    .map(toWallet);
 }
 
 /**
