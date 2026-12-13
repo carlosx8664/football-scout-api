@@ -144,6 +144,13 @@ describe("SmartACCA track record", () => {
     assert.equal((await record(betId, { legs: [LEGS[0]] })).status, 400);
   });
 
+  test("a 12-fold is recorded; 13 legs are refused", async () => {
+    const legs = (count) =>
+      Array.from({ length: count }, (_, i) => ({ ...LEGS[i % 2], home: `Home ${i}`, away: `Away ${i}` }));
+    assert.equal((await record(await logMuggy(), { legs: legs(13) })).status, 400);
+    assert.equal((await record(await logMuggy(), { legs: legs(12) })).status, 201);
+  });
+
   test("summary compares wins with what the prices expected", () => {
     const summary = summarize([
       { result: "win", stake: 10, netProfit: 12, accaProbability: 0.45 },

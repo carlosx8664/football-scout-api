@@ -66,7 +66,7 @@ a leg, with a one-line reason; if Groq is down, the slip is built from prices al
 tips are an extra source and a second opinion, not required. Each pick shows a red→green bar with
 its win chance, its fair odds, Groq's reason, and the status line shows the chance all legs win.
 
-**Log this bet** (ticked by default, remembered) decides whether a slip is tracked. Untick it for a
+**Log** (next to the buttons; ticked by default, remembered) decides whether a slip is tracked. Untick it for a
 fun bet: the button becomes **Open on SportyBet**, which opens the slip and logs nothing (no ledger
 row, no wallet change, no track record, and the picks are not marked used); Add to BetBoro and the
 Log to selector are disabled, since they only log.
@@ -77,7 +77,9 @@ BetBoro's slip is filled by hand, because its Double Chance card cannot be found
 way you enter the stake and place the bet yourself. Each logged slip is also saved for the track record line under the card: wins against
 what the prices expected, and the net result, over the last 30 days in the selected mode.
 
-The 🔃 button pulls a fresh batch. The **Slip** selector sizes it as a double, treble or 4-fold.
+The 🔃 button pulls a fresh batch. The **Slip** selector sizes it as a double, treble or 4-fold, or a **12-fold (long shot)** for the odd
+cover bet: it wins about 3% of the time and loses about 40% of its stake on average, so its stake
+defaults to the GHS 5 minimum.
 **Add to SportyBet** opens the share slip and logs it; **Add to BetBoro** only logs it. Either
 action records those legs, so the next refresh ranks the next strongest picks instead of repeating
 them. The **Log to** selector chooses the real wallet or Simulation. The slip defaults to a double and

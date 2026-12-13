@@ -345,10 +345,9 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .smart-acca-stake { margin-top: 5px; }
 .smart-acca-mode { margin-top: 2px; }
 .smart-acca-log {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 6px;
+  gap: 4px;
   font-size: 0.8rem;
   cursor: pointer;
 }

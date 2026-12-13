@@ -306,6 +306,12 @@ describe("SmartACCA endpoint", () => {
     assert.match(body.error, /Only 3 fixture\(s\)/);
   });
 
+  it("accepts a 12-fold, and says when there are not 12 strong fixtures", async () => {
+    const { status, body } = await refresh({ legs: 12 });
+    assert.equal(status, 422);
+    assert.match(body.error, /a 12-leg slip needs 12/);
+  });
+
   it("marks a leg SportyTrader also tips and passes the tip to Groq", async () => {
     sportyTraderHtml =
       '<div id="auto-predictions"><div class="row border-primary-grayborder">' +

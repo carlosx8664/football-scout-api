@@ -168,7 +168,7 @@ async function loadSettings() {
   ui.apiBaseInput.value = state.settings.apiBase;
   ui.smartAccaMode.value = state.settings.smartAccaMode === 'simulation' ? 'simulation' : 'real';
   ui.smartAccaLog.checked = state.settings.smartAccaLog !== false;
-  ui.smartAccaLegs.value = ['2', '3', '4'].includes(String(state.settings.smartAccaLegs))
+  ui.smartAccaLegs.value = ['2', '3', '4', '12'].includes(String(state.settings.smartAccaLegs))
     ? String(state.settings.smartAccaLegs)
     : '2';
   ui.fanSportyTeam.value = state.settings.fanSportyTeam;
@@ -1066,9 +1066,13 @@ function smartAccaLogging() {
   return ui.smartAccaLog.checked;
 }
 
+/** Double, treble, 4-fold, and a 12-fold long shot for now and then. */
+const SMART_ACCA_SIZES = [2, 3, 4, 12];
+const SMART_ACCA_LONG_SHOT = 12;
+
 function smartAccaLegCount() {
   const value = Number(ui.smartAccaLegs.value);
-  return [2, 3, 4].includes(value) ? value : 4;
+  return SMART_ACCA_SIZES.includes(value) ? value : 4;
 }
 
 function smartAccaSlipName(count = smartAccaLegCount()) {
@@ -1206,7 +1210,10 @@ async function applySmartAccaDefaultStake() {
     };
 
     if (state.smartAccaStakeAuto) {
-      const stake = Number(sporty?.stake) > 0 ? Number(sporty.stake) : SMART_ACCA_MIN_STAKE;
+      // The 12-fold loses about 40% of its stake on average: keep it at the minimum.
+      const stake = smartAccaLegCount() !== SMART_ACCA_LONG_SHOT && Number(sporty?.stake) > 0
+        ? Number(sporty.stake)
+        : SMART_ACCA_MIN_STAKE;
       ui.smartAccaStake.value = stake.toFixed(2);
       updateSmartAccaTotals();
     }
@@ -1871,6 +1878,7 @@ ui.smartAccaMode.addEventListener('change', () => {
 });
 ui.smartAccaLegs.addEventListener('change', () => {
   chrome.storage.local.set({ smartAccaLegs: ui.smartAccaLegs.value }).catch(() => {});
+  applySmartAccaDefaultStake();
   // The current batch was sized for the old slip type, so fetch a fresh one at the new size.
   state.smartAccaLogged = false;
   if (state.smartAcca?.matches?.length && state.smartAcca.matches.length !== smartAccaLegCount()) {

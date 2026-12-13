@@ -12,7 +12,7 @@
 
 import { dbError, getDb, json, modeValue, parseSimulation, round2, DB_UNAVAILABLE_MESSAGE } from "../../../shared/wallets.js";
 
-const MAX_LEGS = 4;
+const MAX_LEGS = 12;
 const MAX_TEXT = 120;
 const DEFAULT_DAYS = 30;
 const MAX_DAYS = 365;

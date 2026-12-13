@@ -18,6 +18,7 @@ import {
   fairProbability,
   isEligible,
   priceEdge,
+  SHORTLIST_SIZE,
   shortlist,
 } from "../../shared/smart-acca-score.js";
 
@@ -769,11 +770,11 @@ export async function onRequestPost({ request, env }) {
   );
 
   const mark = Array.isArray(body?.mark)
-    ? body.mark.filter((item) => typeof item === "string").slice(0, 8)
+    ? body.mark.filter((item) => typeof item === "string").slice(0, 12)
     : [];
-  // 2 = double, 3 = treble, 4 = 4-fold.
+  // 2 = double, 3 = treble, 4 = 4-fold, 12 = the occasional long-shot 12-fold.
   const requestedLegs = Number(body?.legs);
-  const legCount = [2, 3, 4].includes(requestedLegs) ? requestedLegs : 4;
+  const legCount = [2, 3, 4, 12].includes(requestedLegs) ? requestedLegs : 4;
   const kv = env?.[KV_BINDING];
 
   if (body?.reset === true) {
@@ -947,7 +948,7 @@ export async function onRequestPost({ request, env }) {
       );
     }
 
-    const shortlisted = (await addStandingsContext(env, shortlist(unused))).map((candidate, index) => ({
+    const shortlisted = (await addStandingsContext(env, shortlist(unused, Math.max(SHORTLIST_SIZE, legCount * 2)))).map((candidate, index) => ({
       ...candidate,
       id: `c${index + 1}`,
     }));

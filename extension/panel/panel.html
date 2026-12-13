@@ -150,11 +150,8 @@
             <option value="2">Double</option>
             <option value="3">Treble</option>
             <option value="4">4-fold</option>
+            <option value="12">12-fold (long shot)</option>
           </select>
-        </label>
-        <label class="smart-acca-log">
-          <input id="smartAccaLog" type="checkbox" checked />
-          <span>Log this bet (off: just open the slip, nothing is tracked)</span>
         </label>
         <label class="field smart-acca-mode">
           <span>Log to</span>
@@ -176,8 +173,9 @@
         <div class="row bb-actions">
           <button id="smartAccaAddBtn" type="button" disabled>Add to SportyBet</button>
           <button id="smartAccaBetboroBtn" class="ghost" type="button" disabled>Add to BetBoro</button>
+          <label class="smart-acca-log"><input id="smartAccaLog" type="checkbox" checked /> Log</label>
         </div>
-        <p class="hint">Add to SportyBet opens the slip and, with Log this bet ticked, logs it. Add to BetBoro only logs it, at the odds above: fill BetBoro’s slip yourself. You place both bets. Win chances come from bookmaker prices with the margin removed: not a guarantee.</p>
+        <p class="hint">Add to SportyBet opens the slip and, with Log ticked, logs it. Add to BetBoro only logs it, at the odds above: fill BetBoro’s slip yourself. You place both bets. Win chances come from bookmaker prices with the margin removed: not a guarantee.</p>
         <p id="smartAccaRecord" class="hint smart-acca-record" hidden></p>
         <details id="smartAccaPast" class="smart-acca-past">
           <summary>Past picks: what SmartACCA's slips would have done</summary>
