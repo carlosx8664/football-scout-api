@@ -312,3 +312,25 @@
   cursor: pointer;
 }
 .active-bet-result button:disabled { opacity: 0.6; cursor: default; }
+
+/* A mug acca: one line per match instead of one long selection. */
+.active-bet-legs li.active-bet-acca { display: block; }
+.active-bet-acca-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.active-bet-matches {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 6px 0 0;
+  padding: 0 0 0 8px;
+  border-left: 2px solid var(--color-neutral-4);
+}
+.active-bet-legs .active-bet-matches li { align-items: center; font-size: 0.72rem; }
+.active-bet-match { display: flex; flex-direction: column; min-width: 0; }
+.active-bet-match span { font-size: 0.66rem; color: var(--color-neutral-6); }
+.active-bet-match strong { font-weight: 600; }
+.active-bet-match-meta { display: inline-flex; align-items: center; gap: 5px; color: var(--color-neutral-6); white-space: nowrap; }
+.active-bet-mark { font-weight: 800; }
+.active-bet-mark.won { color: #16a34a; }
+.active-bet-mark.lost { color: #c20a0a; }
+.active-bet-matches li.lost strong { text-decoration: line-through; text-decoration-color: rgba(194, 10, 10, 0.5); }

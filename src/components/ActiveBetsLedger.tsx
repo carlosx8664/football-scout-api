@@ -28,6 +28,44 @@ function legScores(slip: SlipResult): string {
     .join(" · ");
 }
 
+interface MatchLine {
+  match: string | null;
+  pick: string;
+  odds: number | null;
+  result: SlipResult["legs"][number]["result"];
+  score: string | null;
+}
+
+/** "Away Win" on Corum v Bolu reads as "Bolu to win", so each line names the team backed. */
+function pickText(home: string, away: string, selection: string): string {
+  if (/^home( win)?$/i.test(selection)) return `${home} to win`;
+  if (/^away( win)?$/i.test(selection)) return `${away} to win`;
+  return selection.replace(/\bhome\b/i, home).replace(/\baway\b/i, away);
+}
+
+/**
+ * One line per match for a mug acca: from the graded slip when it is tracked, otherwise from the
+ * logged selection text, which joins the picks with " · ".
+ */
+function matchLines(bet: ActiveBetRecord, slip: SlipResult | undefined): MatchLine[] {
+  if (slip && slip.legs.length > 0) {
+    return slip.legs.map((leg) => ({
+      match: leg.home && leg.away ? `${leg.home} v ${leg.away}` : null,
+      pick: slip.fan ? leg.selection : pickText(leg.home, leg.away, leg.selection),
+      odds: slip.fan || !(leg.odds > 1) ? null : leg.odds,
+      result: leg.result,
+      score: leg.score,
+    }));
+  }
+  const parts = (bet.legA.selection ?? "")
+    .split(" · ")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.length > 1
+    ? parts.map((pick) => ({ match: null, pick, odds: null, result: null, score: null }))
+    : [];
+}
+
 /** The one-click settlement a graded slip implies, or null when it needs the manual form. */
 function quickSettle(slip: SlipResult, simulation: boolean): SettleBetRequest | null {
   if (slip.verdict === "lost") return { simulation, outcome: "loss" };
@@ -306,6 +344,48 @@ const ActiveBetsLedger = ({
                     .filter((leg, index) => leg.stake > 0 || bet.kind === "free" || index === 0)
                     .map((leg, index) => {
                       const role = bet.kind === "free" ? (index === 0 ? "Free bet" : "Hedge") : null;
+                      const lines =
+                        bet.kind === "muggy" && index === 0
+                          ? matchLines(bet, resultByBet.get(bet.id))
+                          : [];
+                      if (lines.length > 0) {
+                        return (
+                          <li key={`${leg.name}-${index}`} className="active-bet-acca">
+                            <div className="active-bet-acca-head">
+                              <span className="active-bet-bookie">
+                                {leg.name}
+                                {lines.length > 1 && (
+                                  <span className="active-bet-selection">
+                                    {lines.length}-fold
+                                  </span>
+                                )}
+                              </span>
+                              <span className="active-bet-leg-meta">
+                                {leg.odds.toFixed(2)} · {formatAmount(leg.stake)}
+                              </span>
+                            </div>
+                            <ol className="active-bet-matches">
+                              {lines.map((line, lineIndex) => (
+                                <li key={lineIndex} className={line.result ?? "open"}>
+                                  <span className="active-bet-match">
+                                    {line.match && <span>{line.match}</span>}
+                                    <strong>{line.pick}</strong>
+                                  </span>
+                                  <span className="active-bet-match-meta">
+                                    {line.odds !== null && line.odds.toFixed(2)}
+                                    {line.score && ` · ${line.score.replace("-", "–")}`}
+                                    {line.result && RESULT_MARK[line.result] && (
+                                      <b className={`active-bet-mark ${line.result}`}>
+                                        {RESULT_MARK[line.result]}
+                                      </b>
+                                    )}
+                                  </span>
+                                </li>
+                              ))}
+                            </ol>
+                          </li>
+                        );
+                      }
                       return (
                         <li key={`${leg.name}-${index}`}>
                           <span className="active-bet-bookie">
@@ -326,7 +406,6 @@ const ActiveBetsLedger = ({
                 {(() => {
                   const slip = resultByBet.get(bet.id);
                   if (!slip) return null;
-                  const scores = legScores(slip);
                   const pending = slip.legs.filter((leg) => leg.result === null).length;
                   const headline =
                     slip.verdict === "won"
@@ -345,7 +424,6 @@ const ActiveBetsLedger = ({
                         <strong>
                           {slip.fan ? "Fan bet" : "SmartACCA"} · {headline}
                         </strong>
-                        {scores && <span>{scores}</span>}
                       </div>
                       {request && (
                         <button
