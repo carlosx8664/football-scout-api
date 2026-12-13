@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchBookieStats } from "../lib/bookieStats";
 import { formatAmount } from "../lib/wallets";
-import type { BookieStat, BookieStatsPayload } from "../types";
+import type { BookiePattern, BookieStat, BookieStatsPayload } from "../types";
 import "./BookieHealthPanel.css";
 
 interface BookieHealthPanelProps {
@@ -21,7 +21,7 @@ type StatValues = Pick<
   | "muggyPnl"
   | "arbPnl"
   | "accountPnl"
->;
+> & { pattern?: BookiePattern };
 
 const signed = (amount: number) =>
   `${amount >= 0 ? "+" : "−"}${formatAmount(Math.abs(amount))}`;
@@ -38,6 +38,36 @@ const coverClass = (cover: number | null) =>
   cover === null ? " none" : cover <= 35 ? " good" : " high";
 
 const coverLabel = (cover: number | null) => (cover === null ? "—" : `${Math.round(cover)}%`);
+
+const days = (count: number) => `${count} ${count === 1 ? "day" : "days"}`;
+
+/** Arb share of the last 30 days' bets, and arb days with no mug bet; blank in the totals row. */
+const PatternCell = ({ pattern }: { pattern?: BookiePattern }) => {
+  if (!pattern) return <td className="bookie-health-cover none" />;
+  if (pattern.arbShare === null) {
+    return (
+      <td className="bookie-health-cover none" title="No bets here in the last 30 days">
+        —
+      </td>
+    );
+  }
+  const title =
+    `Last 30 days: ${pattern.arbBets} arb, ${pattern.mugBets} mug, ${pattern.freeBets} free ` +
+    `bet${pattern.freeBets === 1 ? "" : "s"}` +
+    (pattern.lastMugAt
+      ? ` · last mug bet ${new Date(pattern.lastMugAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`
+      : " · no mug bet yet");
+  return (
+    <td className={`bookie-health-cover${pattern.warn ? " high" : " good"}`} title={title}>
+      {pattern.arbShare}%
+      {pattern.uncoveredDays > 0 && (
+        <span className="bookie-health-sub bookie-health-warn">
+          {days(pattern.uncoveredDays)} no mug
+        </span>
+      )}
+    </td>
+  );
+};
 
 /** One row's cells, reused by the body and the totals footer. */
 const StatCells = ({ row }: { row: StatValues }) => {
@@ -56,6 +86,7 @@ const StatCells = ({ row }: { row: StatValues }) => {
         <span className="bookie-health-sub">−{formatAmount(row.withdrawn)}</span>
       </td>
       <td className="bookie-health-money">{row.muggyBets}</td>
+      <PatternCell pattern={row.pattern} />
       <td className={`bookie-health-cover${coverClass(cover)}`} title="Mug cost ÷ arb profit">
         {coverLabel(cover)}
       </td>
@@ -95,6 +126,7 @@ const BookieHealthPanel = ({ simulation, refreshToken }: BookieHealthPanelProps)
   const error = problem?.key === key ? problem.message : null;
   const loading = payload === null && error === null;
   const rows = payload?.bookies ?? [];
+  const flagged = rows.filter((row) => row.pattern?.warn);
 
   return (
     <section className="bookie-health">
@@ -128,6 +160,9 @@ const BookieHealthPanel = ({ simulation, refreshToken }: BookieHealthPanelProps)
                 <th scope="col">Balance</th>
                 <th scope="col">In / out</th>
                 <th scope="col">Mugs</th>
+                <th scope="col" title="Arbs as a share of your bets here, last 30 days">
+                  Arb share
+                </th>
                 <th scope="col">Cover</th>
                 <th scope="col">Muggy P/L</th>
                 <th scope="col">Arb P/L</th>
@@ -154,7 +189,24 @@ const BookieHealthPanel = ({ simulation, refreshToken }: BookieHealthPanelProps)
         </div>
       )}
 
+      {flagged.length > 0 && (
+        <ul className="bookie-health-alerts">
+          {flagged.map((row) => (
+            <li key={row.bookie}>
+              <strong>{row.bookie}</strong>:{" "}
+              {row.pattern.uncoveredDays > 0
+                ? `${days(row.pattern.uncoveredDays)} in the last 30 with an arb here and no mug bet`
+                : `${row.pattern.arbShare}% of your last 30 days' bets here were arbs`}
+              . Place your next mug bet here.
+            </li>
+          ))}
+        </ul>
+      )}
+
       <p className="bookie-health-hint">
+        <strong>Arb share</strong> is the share of your bets at each bookie in the last 30 days that
+        were arbs. Accounts that only take arbs get restricted; with one mug bet per arb day it
+        sits around 70–85%, so it turns amber above 80% or on any arb day with no mug bet there.{" "}
         <strong>Mug cover</strong> is the mug cost as a share of arb profit. Keep it under 35%:
         cheap, normal-looking mug bets beat big losses. One per bookie on each arb day, at 25% of
         that day's arb profit, keeps a day positive even if they all lose.

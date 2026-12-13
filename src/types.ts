@@ -237,13 +237,29 @@ export interface BookieStat {
   accountPnl: number;
   /** Stakes debited but not settled yet (arbs and mug bets alike). */
   openStaked: number;
+  /** Last 30 days of bets at this bookie, as its traders would see them. */
+  pattern: BookiePattern;
+}
+
+export interface BookiePattern {
+  arbBets: number;
+  mugBets: number;
+  freeBets: number;
+  /** Arbs as a % of all bets here in the window; null with none. */
+  arbShare: number | null;
+  /** Days (UTC) with an arb here but no mug bet here. */
+  uncoveredDays: number;
+  /** When the last mug bet here was placed (ISO), or null. */
+  lastMugAt: string | null;
+  /** Arb share over 80%, or any arb day without a mug bet. */
+  warn: boolean;
 }
 
 export interface BookieStatsPayload {
   simulation: boolean;
   currency: string;
   bookies: BookieStat[];
-  totals: Omit<BookieStat, "bookie" | "netFunding">;
+  totals: Omit<BookieStat, "bookie" | "netFunding" | "pattern">;
 }
 
 /** One column of the monthly scoreboard: settled, non-cancelled History rows of one kind. */

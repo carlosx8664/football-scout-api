@@ -1,3 +1,4 @@
+import { EMPTY_PATTERN, arbPatterns, loadBetLegs } from "../../../shared/arb-pattern.js";
 import {
   DB_UNAVAILABLE_MESSAGE,
   WALLET_CURRENCY,
@@ -18,6 +19,9 @@ import {
  * result at a bookie is `balance + withdrawn - deposited`. Settled mug bets explain part of it;
  * whatever is left is what arbs and free bets earned from that bookie once open stakes are added
  * back, because a placed-but-unsettled stake is already out of the balance.
+ *
+ * `pattern` adds the last 30 days' betting pattern per bookie (`shared/arb-pattern.js`), so an
+ * account that is mostly arbs, or arbed on a day with no mug bet, is flagged.
  */
 export async function onRequestGet({ request, env }) {
   const db = getDb(env);
@@ -27,7 +31,7 @@ export async function onRequestGet({ request, env }) {
   const mode = modeValue(simulation);
 
   try {
-    const [wallets, transfers, muggySettled, muggyOpen, locked] = await Promise.all([
+    const [wallets, transfers, muggySettled, muggyOpen, locked, betLegs] = await Promise.all([
       loadWallets(db, simulation),
       db
         .prepare(
@@ -68,7 +72,9 @@ export async function onRequestGet({ request, env }) {
         .bind(mode)
         .all(),
       loadLockedByBookie(db, simulation),
+      loadBetLegs(db, mode),
     ]);
+    const patterns = arbPatterns(betLegs);
 
     const cash = new Map((transfers.results ?? []).map((row) => [String(row.bookie), row]));
     const settled = new Map((muggySettled.results ?? []).map((row) => [String(row.bookie), row]));
@@ -101,6 +107,8 @@ export async function onRequestGet({ request, env }) {
         arbPnl: round2(accountPnl - muggyPnl),
         accountPnl,
         openStaked,
+        /** The last 30 days as the bookie sees them: arb share and arb days with no mug bet. */
+        pattern: patterns.get(wallet.name) ?? EMPTY_PATTERN,
       };
     });
 

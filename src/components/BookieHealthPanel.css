@@ -144,5 +144,20 @@
 
 @media (max-width: 900px) {
   .bookie-health { padding: 16px; }
-  .bookie-health-table { min-width: 560px; }
+  .bookie-health-table { min-width: 620px; }
+}
+
+/* Arb share: arb days with no mug bet, and the bookies to mug next. */
+.bookie-health-sub.bookie-health-warn { color: #b45309; }
+.bookie-health-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 12px 0 0;
+  padding: 8px 12px 8px 26px;
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  border-radius: 10px;
+  background: rgba(217, 119, 6, 0.08);
+  font-size: 0.75rem;
+  line-height: 1.45;
 }
