@@ -365,6 +365,13 @@ export function selectionSide(leg, match) {
     return side;
   }
 
+  // Tip tables write the plain result as "<team> win": "Atlético win", "Arsenal wins".
+  const bareWin = BARE_WIN.exec(selection);
+  if (bareWin) {
+    const side = teamSide(bareWin[1], match);
+    return side === "home" || side === "away" ? side : null;
+  }
+
   // Any other sentence is never matched by a team name hiding inside it: the fallback below
   // once booked "PSG to beat Paris FC" on Paris FC.
   if (SENTENCE_WORDS.test(selection)) return null;
@@ -372,6 +379,9 @@ export function selectionSide(leg, match) {
   // Some slips print the team name instead of Home/Away.
   return teamSide(selection, match);
 }
+
+/** "<team> win" with nothing after it; anything longer ("win to nil") is another market. */
+const BARE_WIN = /^(.+?)\s+(?:win|wins)$/i;
 
 /** Sentence-style picks: "<team> to beat|defeat|win <rest>". */
 const PICK_PHRASE = /^(.+?)\s+to\s+(?:beat|defeat|win)\b(.*)$/i;

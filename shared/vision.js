@@ -22,7 +22,17 @@
 
 import { SYSTEM_PROMPT, USER_PROMPT, parseJsonContent } from "./betslip-prompt.js";
 
-export const GEMINI_DEFAULT_MODEL = "gemma-4-26b-a4b-it";
+/**
+ * Gemini Flash reads a 16-row slip in ~13 s at full image detail. Free Gemma took ~42 s on the
+ * same slip (2026-12-13), past the timeout, so it is now the backup rather than the default.
+ */
+export const GEMINI_DEFAULT_MODEL = "gemini-flash-latest";
+/** Tried when the primary times out or its free quota is used up. */
+export const GEMINI_BACKUP_MODEL = "gemma-4-26b-a4b-it";
+
+/** The other model family: Gemma backs up Gemini, Gemini backs up Gemma (or a VISION_MODEL id). */
+const backupFor = (model) =>
+  /^gemma-/.test(model) ? GEMINI_DEFAULT_MODEL : GEMINI_BACKUP_MODEL;
 
 /**
  * OpenAI-compatible providers: identical request shape, different host and headers.
@@ -49,13 +59,12 @@ const OPENAI_COMPATIBLE = {
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 /**
- * Free-tier Gemma answers a slip in ~15-25 s, so a longer wait than this means the model has
- * hung. Failing at 40 s keeps the request inside the platform's wall clock and leaves room for a
- * fallback provider instead of burning the whole budget on one hung call.
+ * Gemini Flash answers a full slip in ~10-15 s, so a longer wait than this means the model has
+ * hung, and the backup gets its turn instead of the whole budget going on one hung call.
  */
 const TIMEOUT_MS = 40_000;
-/** The retry after a timeout gets a tighter budget so two slow calls cannot run back to back. */
-const ALTERNATE_TIMEOUT_MS = 25_000;
+/** The backup may be free Gemma, which needs ~45 s for a long slip. */
+const ALTERNATE_TIMEOUT_MS = 60_000;
 /** A 20-leg slip lands well under this once thinking is off. */
 const MAX_OUTPUT_TOKENS = 8192;
 
@@ -328,20 +337,26 @@ function geminiBody(bytes, mime) {
 
 async function callGemini(provider, { bytes, mime }) {
   const body = geminiBody(bytes, mime);
+  const tryBackup = () => {
+    provider.model = backupFor(provider.model);
+    return withRetry(() => postGemini({ ...provider, body, timeoutMs: ALTERNATE_TIMEOUT_MS }));
+  };
+
   let response;
   try {
     response = await withRetry(() => postGemini({ ...provider, body }));
   } catch (error) {
-    // A hung model is worth one different id before failing over: the free Gemma variants answer
-    // the same request at very different speeds. The retry gets a tighter budget so one hung
-    // call cannot eat the whole request.
+    // A hung model gets one try of the other family (Flash <-> Gemma) before failing over.
     if (!(error instanceof VisionError) || error.status !== 504) throw error;
-    const alternate = GEMINI_FALLBACK_MODELS.find((id) => id !== provider.model);
-    if (!alternate) throw error;
-    provider.model = alternate;
-    response = await withRetry(() =>
-      postGemini({ ...provider, body, timeoutMs: ALTERNATE_TIMEOUT_MS }),
-    );
+    console.log(`vision: gemini/${provider.model} timed out; trying ${backupFor(provider.model)}`);
+    response = await tryBackup();
+  }
+
+  // Flash's free daily quota is smaller than Gemma's: a used-up quota is a reason to switch, not
+  // to fail the scan.
+  if (response.status === 429) {
+    console.log(`vision: gemini/${provider.model} quota used up; trying ${backupFor(provider.model)}`);
+    response = await tryBackup();
   }
 
   if (response.status === 400) {

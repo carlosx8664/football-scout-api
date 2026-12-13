@@ -24,7 +24,7 @@ GEMINI_API_KEY=
 # retired llama-3.3-70b-versatile on 2026-08-16). The endpoint falls back through a known-good list.
 # SMART_ACCA_GROQ_MODEL=
 # VISION_PROVIDER=gemini
-# VISION_MODEL=gemma-4-26b-a4b-it
+# VISION_MODEL=gemini-flash-latest  (default; free Gemma gemma-4-26b-a4b-it is the automatic backup)
 
 # football-data.org (https://www.football-data.org/client/register) - league tables.
 FOOTBALL_DATA_ORG_TOKEN=

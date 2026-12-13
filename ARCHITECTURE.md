@@ -474,3 +474,10 @@ Betano is still not scraped, but it is now a bookie: it is in `BOOKMAKERS` (so i
 
 - **Check Betano link.** `find-arbs.js` adds `betanoUrl` to every BetBoro leg (`betanoMatchUrl` in `shared/deeplinks.js`: `https://www.betano.com.gh/match-odds/{home}-{away}/{betBoroId}/`; Betano ignores the slug). `ArbsTable.tsx` shows it as "Check Betano ↗" under the BetBoro pill.
 - **Placed on Betano instead.** In `LogArbModal.tsx` a BetBoro leg has a switch that changes the leg's bookie to Betano and makes its odds editable. Changing the odds re-splits the same total so both sides pay the same (stake ∝ 1/odds); the worst-case profit, the balance hint and the saved leg use Betano and the typed price. The Betano wallet is debited like any other.
+
+## Bet Builder: Gemini Flash first, "<team> win" picks (2026-12-13)
+
+- **Vision model.** A 16-row tip table took free Gemma (`gemma-4-26b-a4b-it`) ~42 s, past the 40 s timeout, so every long slip failed; Gemini Flash read it in ~13 s at full image detail. `shared/vision.js` now defaults to `gemini-flash-latest` and falls back to Gemma (60 s budget) when Flash times out **or** answers 429 (its free daily quota is smaller). Each switch is logged (`vision: … trying …`) so `wrangler pages deployment tail` shows it. A `VISION_MODEL` set on the deployment still wins; Gemma's backup is then Flash.
+- **"<team> win" picks.** Tip tables write the result as "Atlético win"; `selectionSide` rejected it as a sentence, so those legs matched but were never booked. `BARE_WIN` now maps "<team> win(s)" to that side's 1X2 outcome (SportyBet and BetBoro); a team not in the fixture or a longer phrase ("win to nil") still books nothing.
+- **Note.** `wrangler.jsonc` binds `FOOTBALL_DATA` with `remote: true`, so `wrangler pages dev` reads and writes the production KV.
+- **Tests.** `tests/vision-backup.test.js`, `tests/betslip-picks.test.js`.

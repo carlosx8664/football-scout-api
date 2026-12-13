@@ -79,3 +79,13 @@ test("plain picks still book as before", () => {
   assert.equal(book("PSG", "Paris Saint-Germain", "Paris FC", "1X2"), "1/1");
   assert.equal(book("Over 2.5", "Liverpool FC", "Leeds United", "Over/Under"), "18/12");
 });
+
+test("'<team> win' picks book the match result for that team", () => {
+  // From the tip table of 13 Dec 2026: the model reads the market as "win".
+  assert.equal(book("Atlético win", "Atletico Madrid", "Valencia CF", "win"), "1/1");
+  assert.equal(book("Fiorentina win", "Parma Calcio 1913", "AC Fiorentina", "win"), "1/3");
+  assert.equal(book("Real Madrid wins", "Real Madrid", "CA Osasuna"), "1/1");
+  // A team that is not playing, or a longer phrase, is never guessed.
+  assert.equal(book("Chelsea win", "Arsenal FC", "AFC Bournemouth", "win"), null);
+  assert.equal(selectionSide({ market: "Pick", selection: "Arsenal win to nil" }, match("Arsenal FC", "AFC Bournemouth")), null);
+});
