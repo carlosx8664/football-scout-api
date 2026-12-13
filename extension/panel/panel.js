@@ -27,6 +27,7 @@ const ui = {
   smartAccaStake: $('smartAccaStake'),
   smartAccaStakeHint: $('smartAccaStakeHint'),
   smartAccaMode: $('smartAccaMode'),
+  smartAccaLog: $('smartAccaLog'),
   smartAccaLegs: $('smartAccaLegs'),
   smartAccaStatus: $('smartAccaStatus'),
   smartAccaResult: $('smartAccaResult'),
@@ -151,6 +152,7 @@ async function loadSettings() {
   const stored = await chrome.storage.local.get({
     ...DEFAULT_SETTINGS,
     smartAccaMode: 'real',
+    smartAccaLog: true,
     smartAccaLegs: '2',
     fanSportyTeam: 'FC Barcelona',
     fanBoroTeam: 'Liverpool FC',
@@ -165,6 +167,7 @@ async function loadSettings() {
   ui.apiBaseEdit.value = state.settings.apiBase;
   ui.apiBaseInput.value = state.settings.apiBase;
   ui.smartAccaMode.value = state.settings.smartAccaMode === 'simulation' ? 'simulation' : 'real';
+  ui.smartAccaLog.checked = state.settings.smartAccaLog !== false;
   ui.smartAccaLegs.value = ['2', '3', '4'].includes(String(state.settings.smartAccaLegs))
     ? String(state.settings.smartAccaLegs)
     : '2';
@@ -1058,6 +1061,11 @@ function smartAccaCombinedOdds() {
 }
 
 /** How many legs the user asked for: 2 = double, 3 = treble, 4 = 4-fold. */
+/** Off for a fun bet: SportyBet still opens, but nothing reaches the ledger or the track record. */
+function smartAccaLogging() {
+  return ui.smartAccaLog.checked;
+}
+
 function smartAccaLegCount() {
   const value = Number(ui.smartAccaLegs.value);
   return [2, 3, 4].includes(value) ? value : 4;
@@ -1138,10 +1146,16 @@ function renderSmartAcca() {
     );
   }
   const legs = smartAccaLegCount();
-  const ready = matches.length === legs && !state.smartAccaLogged;
+  const logging = smartAccaLogging();
+  // Without logging the slip can be opened again; a logged slip can be logged only once.
+  const ready = matches.length === legs && !(logging && state.smartAccaLogged);
   ui.smartAccaAddBtn.disabled =
     state.smartAccaBusy || !ready || matches.some((match) => !match.booking);
-  ui.smartAccaBetboroBtn.disabled = state.smartAccaBusy || !ready;
+  ui.smartAccaAddBtn.textContent = logging ? 'Add to SportyBet' : 'Open on SportyBet';
+  // Add to BetBoro only logs, so there is nothing for it to do with logging off.
+  ui.smartAccaBetboroBtn.disabled = state.smartAccaBusy || !ready || !logging;
+  ui.smartAccaMode.disabled = !logging;
+  ui.smartAccaBetboroOdds.disabled = !logging;
   ui.smartAccaRefreshBtn.disabled = state.smartAccaBusy;
   updateSmartAccaTotals();
 }
@@ -1302,7 +1316,7 @@ async function refreshSmartAcca() {
     smartAccaSay(
       `${payload.matches.length}-leg ${smartAccaSlipName(payload.matches.length)} · ` +
         (Number.isFinite(chance) ? `${chance.toFixed(0)}% chance all legs win · ` : '') +
-        `best of ${payload.analyzedCount} strong legs · ` +
+        `best of ${payload.analyzedCount} likely outcomes · ` +
         (payload.reviewed ? 'checked by Groq' : 'Groq unavailable, prices only') +
         (payload.tipsError ? ' · SportyTrader unavailable' : ` · ${payload.scrapedCount} SportyTrader tips`) +
         ` · ${mapped}/${payload.matches.length} matched to SportyBet.`,
@@ -1764,9 +1778,10 @@ async function logSmartAccaBatch(bookie, legOdds = null, combinedOverride = null
 async function addSmartAccaToSportyBet() {
   const matches = state.smartAcca?.matches ?? [];
   if (matches.length !== smartAccaLegCount() || matches.some((match) => !match.booking) || state.smartAccaBusy) return;
+  const logging = smartAccaLogging();
   state.smartAccaBusy = true;
   renderSmartAcca();
-  smartAccaSay('Creating the SportyBet slip and logging it…');
+  smartAccaSay(logging ? 'Creating the SportyBet slip and logging it…' : 'Creating the SportyBet slip…');
   try {
     const response = await apiFetch(`/api/bet-builder/share`, {
       method: 'POST',
@@ -1778,10 +1793,20 @@ async function addSmartAccaToSportyBet() {
       throw new Error(payload?.error || `Could not create the SportyBet slip (HTTP ${response.status}).`);
     }
     await chrome.tabs.create({ url: payload.shareURL });
-    const logged = await logSmartAccaBatch('SportyBet');
-    loadSmartAccaRecord();
     const skipped = Array.isArray(payload.skipped) ? payload.skipped.length : 0;
     const total = matches.length;
+    if (!logging) {
+      smartAccaSay(
+        (skipped
+          ? `Opened SportyBet with ${payload.booked}/${total} legs; ${skipped} unavailable leg(s) were omitted. `
+          : `Opened the ${smartAccaSlipName(total)} on SportyBet. `) +
+          'Not logged: this bet is not in the ledger, your wallets or the track record.',
+        skipped ? 'warn' : 'good',
+      );
+      return;
+    }
+    const logged = await logSmartAccaBatch('SportyBet');
+    loadSmartAccaRecord();
     smartAccaSay(
       skipped
         ? `Opened SportyBet with ${payload.booked}/${total} legs and logged GHS ${logged.totalStake.toFixed(2)} (${logged.mode}). ${skipped} unavailable leg(s) were omitted.`
@@ -1801,7 +1826,7 @@ async function addSmartAccaToSportyBet() {
  * uses the combined odds the user reads off BetBoro (pre-filled with SmartACCA's).
  */
 async function addSmartAccaToBetBoro() {
-  if (state.smartAccaBusy) return;
+  if (state.smartAccaBusy || !smartAccaLogging()) return;
   const odds = Number(ui.smartAccaBetboroOdds.value);
   if (!Number.isFinite(odds) || odds <= 1) {
     smartAccaSay('Enter the combined odds BetBoro shows for this slip (above 1.00).', 'warn');
@@ -1855,6 +1880,10 @@ ui.smartAccaLegs.addEventListener('change', () => {
   renderSmartAcca();
 });
 ui.smartAccaAddBtn.addEventListener('click', addSmartAccaToSportyBet);
+ui.smartAccaLog.addEventListener('change', () => {
+  chrome.storage.local.set({ smartAccaLog: ui.smartAccaLog.checked }).catch(() => {});
+  renderSmartAcca();
+});
 ui.fanRefreshBtn.addEventListener('click', loadFanBets);
 for (const input of [ui.fanSportyTeam, ui.fanBoroTeam]) {
   input.addEventListener('change', () => {
