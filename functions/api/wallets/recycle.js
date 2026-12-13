@@ -1,6 +1,5 @@
 import {
   DB_UNAVAILABLE_MESSAGE,
-  MAX_TRANSFER,
   MIN_TRANSFER,
   TRANSFER_STEP,
   dbError,
@@ -21,9 +20,9 @@ import {
  * in the same batch, so the Cash Flow ledger shows the two sides of the transfer and the
  * portfolio total never changes.
  *
- * Like the weekly sweep, this skips the 50–500-per-movement rules' cooldown — it is a single
- * deliberate action, and the dashboard then asks the user to wait 15 minutes before the next arb.
- * The amount itself is still snapped to believable 50 GHS steps.
+ * Like the weekly sweep, it is a single deliberate action, and the dashboard then asks the user
+ * to wait 15 minutes before the next arb. The amount must be a round figure in 50 GHS steps from
+ * GHS 50; there is no upper cap beyond what the source wallet holds.
  */
 export async function onRequestPost({ request, env }) {
   const db = getDb(env);
@@ -46,15 +45,8 @@ export async function onRequestPost({ request, env }) {
   if (fromId === toId) {
     return json({ error: "Pick two different bookies to recycle between." }, 400);
   }
-  if (!Number.isFinite(amount) || amount < MIN_TRANSFER || amount > MAX_TRANSFER) {
-    return json(
-      {
-        error:
-          `Keep the move between GHS ${MIN_TRANSFER} and GHS ${MAX_TRANSFER} — ` +
-          "bigger jumps stand out.",
-      },
-      400,
-    );
+  if (!Number.isFinite(amount) || amount < MIN_TRANSFER) {
+    return json({ error: `Move at least GHS ${MIN_TRANSFER}.` }, 400);
   }
   if (amount % TRANSFER_STEP !== 0) {
     return json({ error: `Use a round figure in steps of GHS ${TRANSFER_STEP}.` }, 400);

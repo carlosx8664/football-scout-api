@@ -16,10 +16,9 @@ export const SIMULATION_RESET_PER_WALLET = 250;
  * Human-looking cash movements
  * ------------------------------------------------------------------ */
 
-/** Deposits/withdrawals are snapped to round numbers in this range — never odd cents. */
+/** Suggested and recycled amounts are round numbers from GHS 50 up: never odd cents, no cap. */
 export const TRANSFER_STEP = 50;
 export const MIN_TRANSFER = 50;
-export const MAX_TRANSFER = 500;
 
 /** A bet placed inside this window keeps its bookies out of the rebalancing hints. */
 export const PENDING_SETTLEMENT_HOURS = 4;
@@ -55,8 +54,7 @@ export function suggestTransfer(kind, needed) {
       ? Math.floor(value / TRANSFER_STEP) * TRANSFER_STEP
       : Math.ceil(value / TRANSFER_STEP) * TRANSFER_STEP;
 
-  const clamped = Math.min(MAX_TRANSFER, Math.max(MIN_TRANSFER, rounded));
-  return clamped >= MIN_TRANSFER ? clamped : null;
+  return Math.max(MIN_TRANSFER, rounded);
 }
 
 export const DB_UNAVAILABLE_MESSAGE =

@@ -57,10 +57,9 @@ export function formatAmountWhole(amount: number) {
   return Math.round(amount).toLocaleString("en-GH", { maximumFractionDigits: 0 });
 }
 
-/** Human-looking transfer sizing shared with the API (50 GHS steps, 50–500 per movement). */
+/** Human-looking transfer sizing shared with the API: 50 GHS steps from GHS 50, no cap. */
 export const TRANSFER_STEP = 50;
 export const MIN_TRANSFER = 50;
-export const MAX_TRANSFER = 500;
 
 /** Snaps a requirement to a believable deposit/withdrawal size, or null when nothing fits. */
 export function suggestTransfer(kind: "deposit" | "withdrawal", needed: number): number | null {
@@ -69,8 +68,7 @@ export function suggestTransfer(kind: "deposit" | "withdrawal", needed: number):
     kind === "withdrawal"
       ? Math.floor(needed / TRANSFER_STEP) * TRANSFER_STEP
       : Math.ceil(needed / TRANSFER_STEP) * TRANSFER_STEP;
-  const clamped = Math.min(MAX_TRANSFER, Math.max(MIN_TRANSFER, rounded));
-  return clamped >= MIN_TRANSFER ? clamped : null;
+  return Math.max(MIN_TRANSFER, rounded);
 }
 
 export async function createTransfer(

@@ -329,6 +329,26 @@ describe("Stage 5 server-side checks", () => {
     assert.equal((await walletPayload(db, true)).cashFlow.deposited, before);
   });
 
+  test("a recycle has no upper cap, but stays round and within the source balance", async () => {
+    setBalance("sim-betboro", 3000);
+    const move = (amount) =>
+      result(
+        call(recycle, {
+          body: { fromWalletId: "sim-betboro", toWalletId: "sim-sportybet", amount, simulation: true },
+        }),
+      );
+
+    const big = await move(1000);
+    assert.equal(big.status, 200, JSON.stringify(big.body));
+    assert.equal(balance("sim-betboro"), 2000);
+    assert.equal(balance("sim-sportybet"), 1250);
+
+    assert.equal((await move(1025)).status, 400); // not a 50 step
+    assert.equal((await move(25)).status, 400); // under GHS 50
+    assert.equal((await move(2500)).status, 409); // more than BetBoro holds
+    assert.equal(balance("sim-betboro"), 2000);
+  });
+
   test("a settle that does not say how the bet ended pays nothing", async () => {
     const id = await logArb();
     const missing = await result(
