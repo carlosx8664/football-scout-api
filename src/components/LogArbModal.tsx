@@ -4,6 +4,18 @@ import { fetchWallets, formatGhs } from "../lib/wallets";
 import type { ArbLeg, ArbOpportunity } from "../types";
 import "./LogArbModal.css";
 
+/** Betano shares BetBoro's matches, so a BetBoro leg can be placed there instead. */
+const BETBORO = "BetBoro";
+const BETANO = "Betano";
+
+/** Splits `total` so each leg pays the same: stake ∝ 1 / odds. Null when any odds is unusable. */
+function balancedStakes(total: number, odds: number[]): string[] | null {
+  if (!(total > 0) || odds.some((value) => !(Number.isFinite(value) && value > 1))) return null;
+  const inverse = odds.map((value) => 1 / value);
+  const sum = inverse[0] + inverse[1];
+  return inverse.map((share) => ((total * share) / sum).toFixed(2));
+}
+
 interface LogArbModalProps {
   arb: ArbOpportunity;
   legs: ArbLeg[];
@@ -29,6 +41,9 @@ const LogArbModal = ({
       return value === null || value === undefined ? "" : value.toFixed(2);
     }),
   );
+  // Per leg: placed on Betano instead of BetBoro, and the Betano price typed in.
+  const [onBetano, setOnBetano] = useState<boolean[]>(() => legs.map(() => false));
+  const [oddsText, setOddsText] = useState<string[]>(() => legs.map((leg) => leg.odds.toFixed(2)));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Cash currently sitting in each bookie wallet, shown under its stake input.
@@ -60,14 +75,37 @@ const LogArbModal = ({
   const numbers = stakes.map((value) => Number(value));
   const usable = numbers.map((value) => (Number.isFinite(value) && value > 0 ? value : 0));
   const total = usable[0] + usable[1];
+  // The bookie and price each leg is actually placed at.
+  const bookieAt = (index: number) => (onBetano[index] ? BETANO : legs[index].bookmaker);
+  const oddsAt = (index: number) =>
+    onBetano[index] ? Number(oddsText[index]) : legs[index].odds;
+  const odds = legs.map((_, index) => oddsAt(index));
+  const oddsValid = odds.every((value) => Number.isFinite(value) && value > 1);
   // Worst case of the two payout sides, net of the full outlay — rounding can kill the edge.
-  const worstPayout = Math.min(
-    usable[0] * (legs[0]?.odds ?? 0),
-    usable[1] * (legs[1]?.odds ?? 0),
-  );
+  const worstPayout = oddsValid ? Math.min(usable[0] * odds[0], usable[1] * odds[1]) : 0;
   const profit = total > 0 ? worstPayout - total : 0;
   const profitPct = total > 0 ? (profit / total) * 100 : 0;
   const valid = numbers.every((value) => Number.isFinite(value) && value > 0);
+
+  /** Keeps the total and re-splits it for new prices, so both sides still pay the same. */
+  const rebalance = (nextOdds: number[]) => {
+    const next = balancedStakes(total, nextOdds);
+    if (next) setStakes(next);
+  };
+
+  const toggleBetano = (index: number, checked: boolean) => {
+    const nextFlags = onBetano.map((flag, i) => (i === index ? checked : flag));
+    setOnBetano(nextFlags);
+    rebalance(
+      legs.map((leg, i) => (nextFlags[i] ? Number(oddsText[i]) : leg.odds)),
+    );
+  };
+
+  const changeOdds = (index: number, value: string) => {
+    const nextText = oddsText.map((text, i) => (i === index ? value : text));
+    setOddsText(nextText);
+    rebalance(legs.map((leg, i) => (onBetano[i] ? Number(nextText[i]) : leg.odds)));
+  };
 
   const balanceFor = (bookie: string): number | undefined => {
     if (!balances) return undefined;
@@ -77,8 +115,8 @@ const LogArbModal = ({
     );
   };
 
-  const overdrawnIndex = legs.findIndex((leg, index) => {
-    const available = balanceFor(leg.bookmaker);
+  const overdrawnIndex = legs.findIndex((_, index) => {
+    const available = balanceFor(bookieAt(index));
     return available !== undefined && numbers[index] > available;
   });
 
@@ -88,8 +126,12 @@ const LogArbModal = ({
       setError("Enter a stake above 0 for both legs.");
       return;
     }
+    if (!oddsValid) {
+      setError("Enter the Betano odds (above 1.00).");
+      return;
+    }
     if (overdrawnIndex >= 0) {
-      setError(`Stake exceeds the available balance on ${legs[overdrawnIndex].bookmaker}.`);
+      setError(`Stake exceeds the available balance on ${bookieAt(overdrawnIndex)}.`);
       return;
     }
 
@@ -98,8 +140,8 @@ const LogArbModal = ({
       await logArb({
         eventName: `${arb.home} vs ${arb.away} — ${arb.market || "arbitrage"}`,
         legs: [
-          { name: legs[0].bookmaker, selection: legs[0].outcome, odds: legs[0].odds, stake: numbers[0] },
-          { name: legs[1].bookmaker, selection: legs[1].outcome, odds: legs[1].odds, stake: numbers[1] },
+          { name: bookieAt(0), selection: legs[0].outcome, odds: odds[0], stake: numbers[0] },
+          { name: bookieAt(1), selection: legs[1].outcome, odds: odds[1], stake: numbers[1] },
         ],
         simulation,
         kickoff: Number.isFinite(arb.kickoff) ? arb.kickoff : undefined,
@@ -154,14 +196,43 @@ const LogArbModal = ({
             </thead>
             <tbody>
               {legs.map((leg, index) => {
-                const available = balanceFor(leg.bookmaker);
+                const bookie = bookieAt(index);
+                const available = balanceFor(bookie);
                 const overBalance = available !== undefined && numbers[index] > available;
 
                 return (
                   <tr key={`${leg.bookmaker}-${leg.outcome}`}>
-                  <td className="log-arb-bookie">{leg.bookmaker}</td>
+                  <td className="log-arb-bookie">
+                    {bookie}
+                    {leg.bookmaker === BETBORO && (
+                      <label className="log-arb-swap">
+                        <input
+                          type="checkbox"
+                          checked={onBetano[index]}
+                          onChange={(event) => toggleBetano(index, event.target.checked)}
+                        />
+                        Placed on Betano instead
+                      </label>
+                    )}
+                  </td>
                   <td>{leg.outcome || "—"}</td>
-                  <td className="log-arb-odds">{leg.odds.toFixed(2)}</td>
+                  <td className="log-arb-odds">
+                    {onBetano[index] ? (
+                      <input
+                        className="log-arb-odds-input"
+                        type="number"
+                        min="1.01"
+                        step="0.01"
+                        inputMode="decimal"
+                        aria-label="Betano odds"
+                        title="The price you got on Betano. Stakes re-split to keep both sides paying the same."
+                        value={oddsText[index]}
+                        onChange={(event) => changeOdds(index, event.target.value)}
+                      />
+                    ) : (
+                      leg.odds.toFixed(2)
+                    )}
+                  </td>
                   <td>
                     <input
                       className="log-arb-stake"
@@ -169,7 +240,7 @@ const LogArbModal = ({
                       min="0"
                       step="0.01"
                       inputMode="decimal"
-                      aria-label={`${leg.bookmaker} stake`}
+                      aria-label={`${bookie} stake`}
                       value={stakes[index]}
                       onChange={(event) => {
                         const next = [...stakes];

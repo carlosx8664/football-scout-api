@@ -69,6 +69,8 @@ export interface ArbLeg {
   } | null;
   /** Deep link to the match/market on the bookmaker's site. */
   url?: string;
+  /** BetBoro legs only: the same match on Betano, which shares BetBoro's ids and often pays more. */
+  betanoUrl?: string;
 }
 
 export interface ArbOpportunity {

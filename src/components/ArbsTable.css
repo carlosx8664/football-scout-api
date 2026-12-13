@@ -243,6 +243,17 @@
   cursor: pointer;
 }
 
+/* BetBoro legs: Betano shares the match and often pays more. */
+.arb-betano-check {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--color-brand);
+  text-decoration: none;
+}
+.arb-betano-check:hover { text-decoration: underline; }
+
 /* --- Event --- */
 .arb-event {
   min-width: 220px;

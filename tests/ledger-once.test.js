@@ -381,7 +381,7 @@ describe("bookies dropped from the list", () => {
     const names = (await walletPayload(db, true)).wallets.map((wallet) => wallet.name);
     assert.ok(!names.includes("BoltBet"));
     assert.ok(names.includes("BetPawa"), "money left in a dropped bookie must stay visible");
-    for (const kept of ["SportyBet", "MSport", "BetBoro", "1xBet"]) {
+    for (const kept of ["SportyBet", "MSport", "BetBoro", "1xBet", "Betano"]) {
       assert.ok(names.includes(kept), kept);
     }
   });

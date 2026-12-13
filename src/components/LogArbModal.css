@@ -144,3 +144,25 @@
 .log-arb-cancel:hover { color: var(--color-neutral-7); }
 .log-arb-save { background: var(--color-brand); color: #fff; }
 .log-arb-save:disabled { opacity: 0.6; cursor: default; }
+
+/* BetBoro leg placed on Betano instead: a switch under the bookie, odds become editable. */
+.log-arb-swap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--color-neutral-6);
+  cursor: pointer;
+}
+.log-arb-odds-input {
+  width: 64px;
+  padding: 4px 6px;
+  border: 1px solid var(--color-brand);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--color-neutral-7);
+}

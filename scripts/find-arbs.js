@@ -7,6 +7,7 @@ import {
   MSPORT,
   ONEXBET,
   SPORTY,
+  betanoMatchUrl,
   buildUrl,
 } from '../shared/deeplinks.js';
 import { oneXBetSelections } from '../shared/onexbet.js';
@@ -1514,6 +1515,10 @@ async function main() {
                   specifier: ids?.specifier,
                 }),
                 ...(ids ? { sportybet: { eventId: event.eventId, ...ids } } : {}),
+                // Betano shares BetBoro's match ids and usually pays more: a reminder to check it.
+                ...(book === BETBORO && raw[book]?.betBoroId
+                  ? { betanoUrl: betanoMatchUrl(raw[book].betBoroId, event.home, event.away) }
+                  : {}),
               };
             };
 

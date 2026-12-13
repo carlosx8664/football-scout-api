@@ -746,6 +746,17 @@ const ArbsTable = ({ now }: ArbsTableProps) => {
                                 ) : (
                                   <span className="arb-bookmaker-pill">{leg.bookmaker}</span>
                                 )}
+                                {leg.betanoUrl && (
+                                  <a
+                                    href={leg.betanoUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="arb-betano-check"
+                                    title="Betano shares BetBoro's matches and often pays more. Compare the price there before placing this leg."
+                                  >
+                                    Check Betano ↗
+                                  </a>
+                                )}
                               </td>
 
                               {legIndex === 0 && (

@@ -6,6 +6,7 @@
  *   MSport:    https://www.msport.com/gh/web/sports/Soccer/sr:match:72478654
  *   BetBoro:   https://betboro.com.gh/pre-sports/1/region/{regionId}/competition/{competitionId}/fixture/{betBoroId}
  *   1xBet:     https://1xbet.com.gh/en/line/football/{champId}-{league}/{pageId}-{home}-{away}
+ *   Betano:    https://www.betano.com.gh/match-odds/{home}-{away}/{betBoroId}/  (the slug is ignored)
  *   Market selection rides along as `?marketId=&outcomeId=&specifier=` (SportyBet only, best-effort);
  *   see MARKET_QUERY_SUPPORT for why the other books keep the plain fixture link.
  * Sportradar ids ("sr:match:...") are shared by every bookmaker, so one id is enough to
@@ -19,12 +20,17 @@ export const SPORTY = 'SportyBet';
 export const MSPORT = 'MSport';
 export const BETBORO = 'BetBoro';
 export const ONEXBET = '1xBet';
+/**
+ * Betano is not scraped (its site refuses scripted requests). It is here so it has a wallet, and
+ * because it shares BetBoro's match ids: a BetBoro leg can be checked, and placed, on Betano by hand.
+ */
+export const BETANO = 'Betano';
 
 /**
  * Every bookmaker the scanner can read. Wallet management provisions one wallet per entry, so
  * adding a bookie here is all it takes for it to appear on the wallets page.
  */
-export const BOOKMAKERS = [SPORTY, MSPORT, BETBORO, ONEXBET];
+export const BOOKMAKERS = [SPORTY, MSPORT, BETBORO, ONEXBET, BETANO];
 
 /**
  * Numeric part of a Sportradar id: "sr:match:72478654" -> "72478654".
@@ -49,6 +55,7 @@ const MARKET_QUERY_SUPPORT = {
   [MSPORT]: 'unsupported',
   [BETBORO]: 'unsupported',
   [ONEXBET]: 'unsupported',
+  [BETANO]: 'unsupported',
 };
 
 /** One warning per bookmaker per run — an arb feed would otherwise drown in them. */
@@ -67,12 +74,34 @@ const SEARCH_SITES = {
   [MSPORT]: 'msport.com',
   [BETBORO]: 'betboro.com.gh',
   [ONEXBET]: '1xbet.com.gh',
+  [BETANO]: 'betano.com.gh',
 };
 
 /** "Premier League" -> "Premier_League"; encoded so accents survive the path. */
 function slugify(value) {
   const text = String(value ?? '').trim();
   return text ? encodeURIComponent(text.replace(/\s+/g, '_')) : '';
+}
+
+/** "Arsenal FC" -> "arsenal-fc". */
+function kebab(value) {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * Betano match page for a BetBoro fixture id: the two sites share match ids. Betano ignores the
+ * slug, so team names spelt another way still open the right match. Null without a numeric id.
+ */
+export function betanoMatchUrl(betBoroId, home, away) {
+  const id = String(betBoroId ?? '').trim();
+  if (!/^\d+$/.test(id)) return null;
+  const slug = [kebab(home), kebab(away)].filter(Boolean).join('-') || 'match';
+  return `https://www.betano.com.gh/match-odds/${slug}/${id}/`;
 }
 
 /** Tier 1 path segment: `{league}/{home}_vs_{away}`. Null when any piece is missing. */
@@ -215,6 +244,13 @@ export function directUrl(bookmaker, eventId, context = {}) {
         away,
       }) ?? searchUrl(bookmaker, home, away)
     );
+  }
+
+  // -------------------------------------------------------------------------
+  // Betano — BetBoro's fixture id opens the same match.
+  // -------------------------------------------------------------------------
+  if (bookmaker === BETANO) {
+    return betanoMatchUrl(context?.betBoroId, home, away) ?? searchUrl(bookmaker, home, away);
   }
 
   return searchUrl(bookmaker, home, away);
