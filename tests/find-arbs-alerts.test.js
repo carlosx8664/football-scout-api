@@ -143,7 +143,7 @@ test("a new arb alerts once and the alert is saved in the history", () => {
   assert.ok(row.alertedAt, "alertedAt must reach data/arbs-history.json");
   assert.equal(row.firstAlertedAt, row.alertedAt);
   assert.equal(row.alertedProfitPct, first.feed.arbs[0].profitPct);
-  assert.deepEqual(Object.keys(first.feed.stats.bookEvents), ["SportyBet", "MSport", "BetBoro"]);
+  assert.deepEqual(Object.keys(first.feed.stats.bookEvents), ["SportyBet", "MSport", "BetBoro", "1xBet"]);
 });
 
 test("an open arb that is not logged reminds on the next run and keeps its first alert time", () => {

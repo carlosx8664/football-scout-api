@@ -6,6 +6,7 @@
  *   MSport:    https://www.msport.com/gh/web/sports/Soccer/sr:match:72478654
  *   BetBoro:   https://betboro.com.gh/pre-sports/1/region/{regionId}/competition/{competitionId}/fixture/{betBoroId}
  *   BoltBet:   https://boltbet.com.gh/sports/match/football/{fixture.slug}
+ *   1xBet:     https://1xbet.com.gh/en/line/football/{champId}-{league}/{pageId}-{home}-{away}
  *   Soccabet:  Google fallback until a verified fixture route is captured                         
  *   BetPawa:   https://www.betpawa.com.gh/event/{numeric event id} *
  *   Market selection rides along as `?marketId=&outcomeId=&specifier=` (SportyBet only, best-effort);
@@ -15,18 +16,21 @@
  * which only their raw dumps carry.
  */
 
+import { oneXBetMatchUrl } from './onexbet.js';
+
 export const SPORTY = 'SportyBet';
 export const MSPORT = 'MSport';
 export const BETBORO = 'BetBoro';
 export const BOLTBET = 'BoltBet';
 export const BETPAWA = 'BetPawa';
 export const SOCCABET = 'Soccabet';
+export const ONEXBET = '1xBet';
 
 /**
  * Every bookmaker the scanner can read. Wallet management provisions one wallet per entry, so
  * adding a bookie here is all it takes for it to appear on the wallets page.
  */
-export const BOOKMAKERS = [SPORTY, MSPORT, BETBORO, BOLTBET, BETPAWA, SOCCABET];
+export const BOOKMAKERS = [SPORTY, MSPORT, BETBORO, BOLTBET, BETPAWA, SOCCABET, ONEXBET];
 
 /**
  * Numeric part of a Sportradar id: "sr:match:72478654" -> "72478654".
@@ -53,6 +57,7 @@ const MARKET_QUERY_SUPPORT = {
   [BOLTBET]: 'unsupported',
   [BETPAWA]: 'unsupported',
   [SOCCABET]: 'unsupported',
+  [ONEXBET]: 'unsupported',
 };
 
 /** One warning per bookmaker per run — an arb feed would otherwise drown in them. */
@@ -73,6 +78,7 @@ const SEARCH_SITES = {
   [BOLTBET]: 'boltbet.com.gh',
   [BETPAWA]: 'betpawa.com.gh',
   [SOCCABET]: 'soccabet.com',
+  [ONEXBET]: '1xbet.com.gh',
 };
 
 /** "Premier League" -> "Premier_League"; encoded so accents survive the path. */
@@ -251,6 +257,21 @@ export function directUrl(bookmaker, eventId, context = {}) {
     const direct = context?.soccabetUrl ?? context?.url;
     if (typeof direct === 'string' && /^https?:\/\//.test(direct)) return direct;
     return plainSearchUrl(bookmaker, home, away);
+  }
+
+  // -------------------------------------------------------------------------
+  // 1xBet — league and page ids from data/onexbet.json (fetch-odds.js).
+  // -------------------------------------------------------------------------
+  if (bookmaker === ONEXBET) {
+    return (
+      oneXBetMatchUrl({
+        champId: context?.oneXChampId,
+        league: context?.oneXLeague,
+        gameId: context?.oneXPageId,
+        home,
+        away,
+      }) ?? searchUrl(bookmaker, home, away)
+    );
   }
 
   return searchUrl(bookmaker, home, away);

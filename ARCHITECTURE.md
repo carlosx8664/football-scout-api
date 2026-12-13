@@ -156,6 +156,7 @@ KV feed and skips the `feed-matches` upload if the new run has less than half as
 | `wallets.js` | **Central D1 access**: mode parsing, `ensureWallets`, liquidity, cash flow, pending settlement, `walletPayload` |
 | `deeplinks.js` | Bookmaker names, `BOOKMAKERS` list, per-bookie URL builders + search fallbacks, market pre-selection (`?marketId=&outcomeId=&specifier=`, SportyBet only) |
 | `teams.js` | `normalizeTeam` — strips FC/SC/United/City/… for cross-bookie name matching |
+| `onexbet.js` | 1xBet: ties its matches to SportyBet's `sr:match` ids (kickoff ±10 min + both teams, ambiguous dropped), price codes → arb keys (1X2, DC, goals, BTTS, "Cards" as bookings, corners), match-page links |
 | `leagues.js` | Single source of truth for the 16 tracked leagues |
 | `arb-key.js` | Stable arb identity shared by scanner, push sender and UI |
 | `mug-bets.js` | Mug-bet row mapping + totals |
@@ -163,7 +164,7 @@ KV feed and skips the `feed-matches` upload if the new run has less than half as
 
 ### Scripts — `scripts/`
 
-`fetch-odds.js` (SportyBet/MSport/BetBoro/BoltBet) · `find-arbs.js` (scanner + explicit SportyBet
+`fetch-odds.js` (SportyBet/MSport/BetBoro/1xBet/BoltBet; MSport bookings and corners from its match pages; 1xBet league listings plus match pages for Cards and Corners) · `find-arbs.js` (scanner + explicit SportyBet
 Over/Under mapping + history + Telegram +
 push) · `build-match-feed.js` · `push-notify.js` (Web Push fan-out) · `generate-vapid-keys.js` ·
 plus debug/probe utilities (`probe-betboro.js`, `debug-sportybet-markets.js`, `check-*.js`,
@@ -460,3 +461,11 @@ a fine-grained PAT.
 - **Release date.** `date(kickoff)`, falling back to `date(created_at)` when a bet has no kickoff (mug bets logged from the panel do not carry one). A bet is assumed to free its stakes after its match settles.
 - **Files created/modified.** New: `functions/api/wallets/committed-float.js`, `src/lib/committedFloat.ts`, `src/components/CommittedFloat.tsx`, `src/components/CommittedFloat.css`. Modified: `src/components/WalletsDashboard.tsx` (card above Bookie Health, keyed on the same `refreshToken`), `ARCHITECTURE.md`.
 - **How it connects.** Read-only over `wallets` + `active_bets` in the selected mode; no writes, no new bindings. Refreshes every 60s and on tab focus so a settlement shows up without a reload.
+
+## 1xBet as a fourth bookie (2026-12-13)
+
+- **Why.** SportyBet and MSport share one price source, so arbs came almost only from SportyBet v BetBoro. 1xBet prices on its own, has bookings and corners on most big matches, and is on the Gaming Commission of Ghana's 2026 register.
+- **What is read.** From each league listing: 1X2, double chance, goals over/under and BTTS. For matches SportyBet prices bookings or corners on (at most 120 a run), the match page gives every goals line, and the full-match "Cards" and "Corners" sub-markets are read. Only "Cards" counts like SportyBet and BetBoro bookings (yellow 1, red 2, max 3 per player); "Yellow Cards" and "Cards. Stats" count differently and are never read. 1xBet bookings arbs carry a note saying so.
+- **Joining.** 1xBet has no Sportradar ids, so `fetch-odds.js` ties each game to a SportyBet event (`shared/onexbet.js`: kickoff within 10 minutes, both teams agreeing, youth never against senior, exactly one candidate) and saves it under that `sr:match` id in `data/onexbet.json`; `find-arbs.js` then joins it like the others. Unmatched games are dropped.
+- **Rule difference.** 1xBet lets bets stand once 80 minutes are played; SportyBet and BetBoro void an abandoned match unless it is decided. Rare, but an abandoned match could settle one leg and void the other.
+- **Files.** New: `shared/onexbet.js`, `tests/onexbet.test.js`. Modified: `scripts/fetch-odds.js`, `scripts/find-arbs.js`, `shared/deeplinks.js` (`ONEXBET`, `BOOKMAKERS`, match link), `src/components/ArbCalculator.tsx`, `.github/workflows/odds-refresh.yml` (step name). Being in `BOOKMAKERS` gives 1xBet a wallet on the Wallets page (`ensureWallets`), no migration.

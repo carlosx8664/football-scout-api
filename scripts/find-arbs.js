@@ -6,9 +6,11 @@ import {
   BETBORO,
   BOLTBET,
   MSPORT,
+  ONEXBET,
   SPORTY,
   buildUrl,
 } from '../shared/deeplinks.js';
+import { oneXBetSelections } from '../shared/onexbet.js';
 import { normalizeTeam } from '../shared/teams.js';
 import { sendPushAlerts } from './push-notify.js';
 
@@ -29,6 +31,7 @@ const SPORTY_FILE = path.join(DATA_DIR, `sportybet${FILE_SUFFIX}.json`);
 const MSPORT_FILE = path.join(DATA_DIR, `msport${FILE_SUFFIX}.json`);
 const BETBORO_FILE = path.join(DATA_DIR, `betboro${FILE_SUFFIX}.json`);
 const BOLTBET_FILE = path.join(DATA_DIR, `boltbet${FILE_SUFFIX}.json`);
+const ONEXBET_FILE = path.join(DATA_DIR, `onexbet${FILE_SUFFIX}.json`);
 const OUT_FILE = path.resolve(__dirname, '..', 'public', opt('out', `arbs${FILE_SUFFIX}.json`));
 
 const HISTORY_FILE = path.resolve(DATA_DIR, opt('history', 'arbs-history.json'));
@@ -1046,6 +1049,37 @@ function loadBetBoro(file) {
   return { events, typeCounts };
 }
 
+/**
+ * 1xBet, already tied to SportyBet's sr:match ids by fetch-odds.js. Its "bookings" come from the
+ * "Cards" sub-market only, which counts cards the way SportyBet and BetBoro do.
+ */
+function loadOneXBet(file) {
+  if (!fs.existsSync(file)) return { events: new Map(), typeCounts: {} };
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const events = new Map();
+  const typeCounts = {};
+
+  for (const e of raw.events ?? []) {
+    if (!e?.eventId || !e.home || !e.away) continue;
+    const sel = oneXBetSelections(e);
+    for (const key of Object.keys(sel)) {
+      const type = key.split(':')[0];
+      typeCounts[type] = (typeCounts[type] ?? 0) + 1;
+    }
+    events.set(e.eventId, {
+      eventId: e.eventId,
+      home: e.home,
+      away: e.away,
+      kickoff: e.kickoff,
+      tournament: e.league,
+      notStarted: e.kickoff > Date.now(),
+      sel,
+      raw: { oneXChampId: e.champId, oneXLeague: e.league, oneXPageId: e.pageId },
+    });
+  }
+  return { events, typeCounts };
+}
+
 function loadBoltBet(file) {
   if (!fs.existsSync(file)) return { events: new Map(), typeCounts: {} };
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -1421,6 +1455,7 @@ async function main() {
   const sporty = loadBookie(SPORTY_FILE, SPORTY);
   const msport = loadBookie(MSPORT_FILE, MSPORT);
   const betboro = loadBetBoro(BETBORO_FILE);
+  const onexbet = loadOneXBet(ONEXBET_FILE);
   // BoltBet is opt-in (see scripts/fetch-odds.js): a stale local data/boltbet.json must not
   // produce arbs against prices that are no longer fetched.
   const boltbet = WITH_BOLTBET ? loadBoltBet(BOLTBET_FILE) : null;
@@ -1429,6 +1464,7 @@ async function main() {
     { name: SPORTY, book: sporty },
     { name: MSPORT, book: msport },
     { name: BETBORO, book: betboro },
+    { name: ONEXBET, book: onexbet },
     ...(boltbet ? [{ name: BOLTBET, book: boltbet }] : []),
   ];
 
@@ -1675,6 +1711,9 @@ async function main() {
               legs: [legOf(bookA, pair.a, oa, shareA), legOf(bookB, pair.b, ob, shareB)],
             };
             if (pair.note) record.note = pair.note;
+            if (pair.a.startsWith('BOOK:') && (bookA === ONEXBET || bookB === ONEXBET)) {
+              record.note = 'On 1xBet use the "Cards" market (red = 2), not "Yellow Cards".';
+            }
             if (pair.needsRuleReview) {
               record.needsRuleReview = true;
               record.warning = "Verify settlement data provider (e.g., Opta vs Sportradar) before betting.";

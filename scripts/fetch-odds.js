@@ -2,10 +2,12 @@
 // Downloads football fixtures + odds from SportyBet, MSport and BetBoro into data/sportybet.json,
 // data/msport.json and data/betboro.json. BoltBet is off by default (data/boltbet.json).
 // MSport's bookings and corners come from its per-match detail page (see enrichMSportDetails).
+// 1xBet goes to data/onexbet.json, tied to SportyBet's match ids (see fetchOneXBet); it needs
+// SportyBet in the same run.
 //
 //   node scripts/fetch-odds.js                 SportyBet, MSport and BetBoro
 //   node scripts/fetch-odds.js --with-boltbet  the three plus BoltBet
-//   node scripts/fetch-odds.js --only=boltbet  just one (sportybet | msport | betboro | boltbet)
+//   node scripts/fetch-odds.js --only=boltbet  just one (sportybet | msport | betboro | onexbet | boltbet)
 //
 // BoltBet was switched off in December 2026: no account there, its slips cannot be autofilled, and
 // a complete fetch would add a minute or more to every run. Notes for reviving it:
@@ -23,6 +25,13 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { io } from 'socket.io-client';
+import {
+  ONEXBET_SITE,
+  flattenGroups,
+  keepPrices,
+  matchSportyEvent,
+  skipOneXBetLeague,
+} from '../shared/onexbet.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -812,6 +821,136 @@ function fetchBetBoroWebSockets(fixtures, sportyTournaments) {
 }
 
 // ============================================================================
+// 1xBet (Ghana)
+// ============================================================================
+//
+// League by league from the public LineFeed API: each listing carries 1X2, double chance, one
+// goals line and BTTS. Matches are tied to SportyBet's sr:match ids (shared/onexbet.js) and the
+// rest dropped. For matches SportyBet prices bookings or corners on, the match page adds every
+// goals line, and the "Cards" and "Corners" sub-markets (full match only) are read as well.
+// Every request fails soft: a missing league or match just leaves those prices out.
+const ONEXBET_FEED = `${ONEXBET_SITE}/service-api/LineFeed`;
+const ONEXBET_CONCURRENCY = 4;
+const ONEXBET_DETAIL_MAX = 120;
+
+async function oneXBetGet(pathAndQuery) {
+  const res = await fetch(`${ONEXBET_FEED}/${pathAndQuery}`, {
+    headers: {
+      Accept: 'application/json',
+      Referer: `${ONEXBET_SITE}/en/line/football`,
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36',
+    },
+  });
+  if (!res.ok) throw new Error(`1xBet HTTP ${res.status}`);
+  const body = await res.json();
+  if (body?.Success === false) throw new Error(`1xBet: ${body.Error || 'request refused'}`);
+  return body?.Value;
+}
+
+/** Runs `task` over `items`, a few at a time, with a short pause between batches. */
+async function inBatches(items, task) {
+  const out = [];
+  for (let i = 0; i < items.length; i += ONEXBET_CONCURRENCY) {
+    const batch = items.slice(i, i + ONEXBET_CONCURRENCY);
+    out.push(...(await Promise.all(batch.map((item) => task(item).catch(() => null)))));
+    if (i + ONEXBET_CONCURRENCY < items.length) await sleep(150);
+  }
+  return out;
+}
+
+const gamePrices = (id) =>
+  oneXBetGet(
+    `GetGameZip?id=${id}&lng=en&isSubGames=true&GroupEvents=true&countevents=250&grMode=4&partner=1&marketType=1`,
+  );
+
+async function fetchOneXBet(sportyTournaments) {
+  const sporty = [];
+  for (const t of sportyTournaments) {
+    for (const e of t.events || []) {
+      sporty.push({
+        eventId: e.eventId,
+        home: e.homeTeamName,
+        away: e.awayTeamName,
+        kickoff: e.estimateStartTime,
+        wantsDetail: (e.markets || []).some((m) => String(m.id) === '139' || String(m.id) === '166'),
+      });
+    }
+  }
+  const sportyById = new Map(sporty.map((e) => [e.eventId, e]));
+
+  const minutes = WINDOW_DAYS * 24 * 60;
+  const champs = ((await oneXBetGet(`GetChampsZip?sport=1&lng=en&tf=${minutes}&tz=0`)) || []).filter(
+    (c) => c?.LI && (c.GC ?? 0) > 0 && !skipOneXBetLeague(c.L),
+  );
+  console.log(`   → ${champs.length} 1xBet leagues to read.`);
+
+  const listings = await inBatches(champs, (c) =>
+    oneXBetGet(`Get1x2_VZip?champs=${c.LI}&count=50&lng=en&mode=4&getEmpty=true`),
+  );
+
+  const events = new Map();
+  let listed = 0;
+  for (const games of listings) {
+    for (const g of games || []) {
+      // Sub-games (TG set) are props such as player duels; "Home v Away" rows are specials.
+      if (g.TG || !g.O1 || !g.O2 || g.O1 === 'Home') continue;
+      const kickoff = Number(g.S) * 1000;
+      if (!withinWindow(kickoff)) continue;
+      listed++;
+      const eventId = matchSportyEvent({ home: g.O1, away: g.O2, kickoff }, sporty);
+      if (!eventId || events.has(eventId)) continue;
+      events.set(eventId, {
+        eventId,
+        gameId: g.I,
+        pageId: g.CI,
+        champId: g.LI,
+        league: g.L,
+        home: g.O1,
+        away: g.O2,
+        kickoff,
+        markets: keepPrices(g.E),
+        cards: [],
+        corners: [],
+      });
+    }
+  }
+  console.log(`   → ${listed} 1xBet matches listed, ${events.size} tied to SportyBet.`);
+
+  const detailTargets = [...events.values()]
+    .filter((e) => sportyById.get(e.eventId)?.wantsDetail)
+    .sort((a, b) => a.kickoff - b.kickoff)
+    .slice(0, ONEXBET_DETAIL_MAX);
+
+  let cards = 0;
+  let corners = 0;
+  await inBatches(detailTargets, async (event) => {
+    const game = await gamePrices(event.gameId);
+    if (!game) return;
+    const full = keepPrices(flattenGroups(game.GE));
+    if (full.length > 0) event.markets = full;
+
+    const fullMatch = (name) => (game.SG || []).find((s) => s.TG === name && !s.P && s.CI);
+    const cardsGame = fullMatch('Cards');
+    const cornersGame = fullMatch('Corners');
+    if (cardsGame) {
+      const sub = await gamePrices(cardsGame.CI).catch(() => null);
+      event.cards = keepPrices(flattenGroups(sub?.GE)).filter((o) => o.G === 17);
+      if (event.cards.length) cards++;
+    }
+    if (cornersGame) {
+      const sub = await gamePrices(cornersGame.CI).catch(() => null);
+      event.corners = keepPrices(flattenGroups(sub?.GE)).filter((o) => o.G === 17);
+      if (event.corners.length) corners++;
+    }
+  });
+  console.log(
+    `   → match pages read for ${detailTargets.length}: Cards on ${cards}, Corners on ${corners}.`,
+  );
+
+  return { generatedAt: new Date().toISOString(), events: [...events.values()] };
+}
+
+// ============================================================================
 // BoltBet
 // ============================================================================
 async function fetchAllBoltBet() {
@@ -967,6 +1106,21 @@ async function run() {
       console.log(`✅ BetBoro: ${fixtures.length} total matches saved.\n`);
     } catch (e) {
       console.error('❌ BetBoro fetch failed:', e.message, '\n');
+    }
+  }
+
+  if (want('onexbet')) {
+    if (sportyTournaments.length === 0) {
+      console.log('⚠️  1xBet skipped: it is tied to SportyBet match ids and SportyBet did not load.\n');
+    } else {
+      try {
+        console.log('🚀 Fetching 1xBet...');
+        const ox = await fetchOneXBet(sportyTournaments);
+        fs.writeFileSync(outFile('onexbet'), JSON.stringify(ox));
+        console.log(`✅ 1xBet: ${ox.events.length} matches saved.\n`);
+      } catch (e) {
+        console.error('❌ 1xBet fetch failed:', e.message, '\n');
+      }
     }
   }
 

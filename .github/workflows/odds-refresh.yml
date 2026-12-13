@@ -35,7 +35,7 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Fetch odds from SportyBet, MSport and BetBoro
+      - name: Fetch odds from SportyBet, MSport, BetBoro and 1xBet
         run: node scripts/fetch-odds.js --days="$DAYS"
 
       - name: Restore arb history from KV
