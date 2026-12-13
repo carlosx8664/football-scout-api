@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { cancelBet, fetchActiveBets, settleBet } from "../lib/bets";
+import { arbSettlement, gradeArbLeg, parseArbSelection, statQuestion } from "../../shared/arb-settle.js";
+import { fetchArbResults } from "../lib/arbResults";
 import { fetchSettlementQueue } from "../lib/liveScores";
 import { fetchSlipResults } from "../lib/slipResults";
 import { formatAmount } from "../lib/wallets";
 import type {
   ActiveBetRecord,
   ActiveBetsPayload,
+  ArbResult,
   CancelBetResult,
   SettleBetRequest,
   SettleBetResult,
@@ -76,6 +79,86 @@ function quickSettle(slip: SlipResult, simulation: boolean): SettleBetRequest | 
   return null;
 }
 
+type LegGrade = "won" | "lost" | "void" | null;
+
+interface ArbCheck {
+  /** Headline for the card: the score, or why it cannot be graded. */
+  title: string;
+  /** A count the user must read off the bookie before the legs can be graded. */
+  question: string | null;
+  grades: [LegGrade, LegGrade];
+  summary: string | null;
+  request: SettleBetRequest | null;
+}
+
+/** Grades an open arb's two legs from its match result and, for stat markets, the user's count. */
+function checkArb(
+  bet: ActiveBetRecord,
+  result: ArbResult,
+  count: string,
+  simulation: boolean,
+): ArbCheck | null {
+  if (result.state === "pending") return null;
+  if (result.state === "no-result") {
+    return {
+      title: "No result on SportyBet yet · check the bookies and use Settle",
+      question: null,
+      grades: [null, null],
+      summary: null,
+      request: null,
+    };
+  }
+  if (result.state === "called-off") {
+    return {
+      title: "Match called off",
+      question: null,
+      grades: ["void", "void"],
+      summary: "Both legs void · both stakes back",
+      request: { simulation, outcome: "void", voided: "both" },
+    };
+  }
+
+  const score = {
+    home: result.home ?? 0,
+    away: result.away ?? 0,
+    h1Home: result.h1Home ?? null,
+    h1Away: result.h1Away ?? null,
+  };
+  const half =
+    score.h1Home !== null && score.h1Away !== null ? ` (HT ${score.h1Home}–${score.h1Away})` : "";
+  const title = `Full time ${score.home}–${score.away}${half}`;
+  const specA = parseArbSelection(bet.legA.selection);
+  const specB = parseArbSelection(bet.legB.selection);
+  if (!specA || !specB) {
+    return {
+      title: `${title} · this market can’t be graded here · use Settle`,
+      question: null,
+      grades: [null, null],
+      summary: null,
+      request: null,
+    };
+  }
+  const questionA = statQuestion(specA);
+  const questionB = statQuestion(specB);
+  if (questionA && questionB && questionA !== questionB) {
+    return { title: `${title} · legs count different stats · use Settle`, question: null, grades: [null, null], summary: null, request: null };
+  }
+  const question = questionA ?? questionB;
+  const value = count.trim() === "" ? null : Number(count);
+  const grades: [LegGrade, LegGrade] = [
+    gradeArbLeg(specA, score, value),
+    gradeArbLeg(specB, score, value),
+  ];
+  const settlement = arbSettlement(bet, grades[0], grades[1], simulation);
+  return {
+    title,
+    question,
+    grades,
+    summary: settlement.summary,
+    request: settlement.request as SettleBetRequest | null,
+  };
+}
+
 /** Two cards per page keeps the sidebar readable once several arbs are live. */
 const PAGE_SIZE = 2;
 
@@ -110,6 +193,21 @@ const ActiveBetsLedger = ({
     null,
   );
   const [quickId, setQuickId] = useState<string | null>(null);
+  // Final scores behind open arbs, and the counts typed in for bookings/corners markets.
+  const [arbResults, setArbResults] = useState<{ simulation: boolean; results: ArbResult[] } | null>(
+    null,
+  );
+  const [counts, setCounts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchArbResults(simulation, controller.signal)
+      .then((next) => setArbResults({ simulation, results: next.results }))
+      .catch(() => {
+        // A convenience only: the normal Settle form still works without it.
+      });
+    return () => controller.abort();
+  }, [simulation, refreshToken, localRefresh]);
 
   // Loaded with the list, not polled: each load looks up finished matches on SportyBet.
   useEffect(() => {
@@ -174,6 +272,12 @@ const ActiveBetsLedger = ({
   const currentPage = Math.min(page, pageCount - 1);
   const visible = bets.slice(currentPage * PAGE_SIZE, currentPage * PAGE_SIZE + PAGE_SIZE);
   const finishedByBet = new Map(queue.map((item) => [item.betId, item]));
+  const arbByBet = new Map(
+    (arbResults?.simulation === simulation ? arbResults.results : []).map((result) => [
+      result.activeBetId,
+      result,
+    ]),
+  );
   const resultByBet = new Map(
     (slipResults?.simulation === simulation ? slipResults.slips : []).map((slip) => [
       slip.activeBetId,
@@ -208,6 +312,30 @@ const ActiveBetsLedger = ({
     setQuickId(bet.id);
     try {
       await settle(bet, request);
+    } catch (err) {
+      setProblem({ simulation, message: (err as Error).message });
+    } finally {
+      setQuickId(null);
+    }
+  };
+
+  const confirmArb = async (bet: ActiveBetRecord, check: ArbCheck) => {
+    if (!check.request) return;
+    const legLine = (leg: ActiveBetRecord["legA"], grade: LegGrade) =>
+      `${leg.name}: ${leg.selection ?? "?"} @ ${leg.odds.toFixed(2)} · ${formatAmount(leg.stake)} → ${(grade ?? "?").toUpperCase()}`;
+    const count = check.question ? `\n${check.question}: ${counts[bet.id]}` : "";
+    const confirmed = window.confirm(
+      `${bet.eventName}\n${check.title}${count}\n\n` +
+        `${legLine(bet.legA, check.grades[0])}\n${legLine(bet.legB, check.grades[1])}\n\n` +
+        `${check.summary}\n\n` +
+        "Check both bookies’ bet history first. Bookies can count bookings differently (some " +
+        "count a red card as 2); if either settled differently, cancel and use Settle.",
+    );
+    if (!confirmed) return;
+
+    setQuickId(bet.id);
+    try {
+      await settle(bet, check.request);
     } catch (err) {
       setProblem({ simulation, message: (err as Error).message });
     } finally {
@@ -402,6 +530,46 @@ const ActiveBetsLedger = ({
                       );
                     })}
                 </ul>
+
+                {(() => {
+                  const result = bet.kind === "arb" ? arbByBet.get(bet.id) : undefined;
+                  if (!result) return null;
+                  const check = checkArb(bet, result, counts[bet.id] ?? "", simulation);
+                  if (!check) return null;
+                  const tone = check.request ? "ready" : check.question ? "" : "unknown";
+                  return (
+                    <div className={`active-bet-result arb ${tone}`}>
+                      <div className="active-bet-result-copy">
+                        <strong>{check.title}</strong>
+                        {check.question && (
+                          <label className="active-bet-count">
+                            {check.question} (as the bookie shows it)
+                            <input
+                              type="number"
+                              min="0"
+                              step="1"
+                              inputMode="numeric"
+                              value={counts[bet.id] ?? ""}
+                              onChange={(event) =>
+                                setCounts((current) => ({ ...current, [bet.id]: event.target.value }))
+                              }
+                            />
+                          </label>
+                        )}
+                        {check.summary && <span>{check.summary}</span>}
+                      </div>
+                      {check.request && (
+                        <button
+                          type="button"
+                          onClick={() => void confirmArb(bet, check)}
+                          disabled={quickId === bet.id}
+                        >
+                          {quickId === bet.id ? "Settling…" : "Confirm"}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {(() => {
                   const slip = resultByBet.get(bet.id);

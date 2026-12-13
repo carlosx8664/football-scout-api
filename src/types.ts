@@ -519,6 +519,23 @@ export interface SettlementQueuePayload {
 /** How a bet left the active ledger. `loss` is a mug bet that simply lost — no money returns. */
 export type SettlementOutcome = "win" | "loss" | "void" | "cashout" | "cancelled";
 
+/** A finished (or called-off) match behind an open arb, from GET /api/arb-results. */
+export interface ArbResult {
+  activeBetId: string;
+  state: "final" | "called-off" | "pending" | "no-result";
+  /** 90-minute score, when final. */
+  home?: number;
+  away?: number;
+  /** Half-time score, when SportyBet gives it. */
+  h1Home?: number | null;
+  h1Away?: number | null;
+}
+
+export interface ArbResultsPayload {
+  simulation: boolean;
+  results: ArbResult[];
+}
+
 export type SlipVerdict = "won" | "lost" | "void" | "pending" | "unknown";
 
 /** One leg of an open SmartACCA slip or fan bet, graded from SportyBet's final score. */
