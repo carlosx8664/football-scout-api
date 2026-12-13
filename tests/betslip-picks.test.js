@@ -89,3 +89,18 @@ test("'<team> win' picks book the match result for that team", () => {
   assert.equal(book("Chelsea win", "Arsenal FC", "AFC Bournemouth", "win"), null);
   assert.equal(selectionSide({ market: "Pick", selection: "Arsenal win to nil" }, match("Arsenal FC", "AFC Bournemouth")), null);
 });
+
+test("BetBoro books 'team or draw' even when the market field repeats the pick", async () => {
+  const { toBetBoroSelections } = await import("../shared/betslip-betboro.js");
+  const entry = (selection, home, away) => ({
+    leg: { home, away, market: selection, selection },
+    match: match(home, away),
+    links: { betboro: "https://betboro.com.gh/x" },
+  });
+  const { legs, skipped } = toBetBoroSelections([
+    entry("Forest or draw", "Sunderland AFC", "Nottingham Forest"),
+    entry("Athletic or draw", "RC Deportivo de A Coruna", "Athletic Bilbao"),
+  ]);
+  assert.equal(skipped.length, 0);
+  assert.deepEqual(legs.map((leg) => `${leg.market}/${leg.outcome}`), ["Double Chance/Draw or Away", "Double Chance/Draw or Away"]);
+});

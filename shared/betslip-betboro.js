@@ -97,6 +97,12 @@ function betboroMarket(leg, match) {
     return null;
   }
 
+  // Tip sheets put the market in the pick itself ("Forest or draw"), as SportyBet's mapper allows.
+  if (/\bdraw\b/.test(selection) && /\bor\b/.test(selection)) {
+    const outcome = doubleChance(leg, match);
+    return outcome ? { market: "Double Chance", outcome } : null;
+  }
+
   const side = selectionSide(leg, match);
   if (side) {
     const outcome = side === "home" ? "Home" : side === "draw" ? "Draw" : "Away";
