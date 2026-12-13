@@ -138,7 +138,7 @@ KV feed and skips the `feed-matches` upload if the new run has less than half as
 | `wallets/[id]/transfers.js` | `POST` — deposit/withdrawal with no amount cap and no rate limit (top-up limited by the Momo reserve, withdrawal by the balance); moves the Momo reserve the other way |
 | `wallets/refresh.js` | `POST` — **Start afresh**: wipes bets/history/cash-flow, funds only the selected bookies (logging their opening deposits), zeroes the rest, seeds the Momo reserve with the unallocated leftover |
 | `wallets/cash-out.js` | `POST` — profit withdrawal: per-bookie amounts capped at `balance − locked`, remaining lifetime profit and the bankroll floor, logged as `PROFIT_WITHDRAWAL` |
-| `wallets/recycle.js` | `POST` — move capital bookie → bookie (one withdrawal + one deposit, atomic) |
+| `wallets/recycle.js` | `POST` — move capital bookie → bookie (one withdrawal + one deposit, atomic); My Wallets "Move between bookies", then the 15-minute cool-down |
 | `wallets/committed-float.js` | `GET` — free cash vs stakes parked on unsettled bets, per bookie, plus a release schedule by kickoff date |
 | `transfers.js` | `GET` — cash-flow ledger + totals |
 | `transfers/[id].js` | `DELETE` — reverses a `CAPITAL_INJECTION`: deletes the ledger row and takes the amount back out of the MOMO reserve (refused if the cash has already moved to bookies) |

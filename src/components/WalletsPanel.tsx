@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { MIN_BOOKIES, computePlan, hasSplit, selectedBookies, useBankroll } from "../lib/bankroll";
-import { formatAmount } from "../lib/wallets";
+import { MIN_TRANSFER, TRANSFER_STEP, formatAmount } from "../lib/wallets";
 import type { Wallet, WalletsPayload } from "../types";
 import "./WalletsPanel.css";
 
@@ -19,6 +19,8 @@ interface WalletsPanelProps {
   momo: number;
   /** Logs a deposit/withdrawal against the Momo reserve; rejects with the API message. */
   onTransfer: (walletId: string, kind: "deposit" | "withdrawal", amount: number) => Promise<void>;
+  /** Moves money straight from one bookie to another (no Momo, not new money). */
+  onMove: (fromWalletId: string, toWalletId: string, amount: number) => Promise<void>;
   onError: (message: string | null, simulation: boolean) => void;
 }
 
@@ -29,11 +31,16 @@ const WalletsPanel = ({
   simulation,
   momo,
   onTransfer,
+  onMove,
   onError,
 }: WalletsPanelProps) => {
   const [busyId, setBusyId] = useState<string | null>(null);
   const { settings, setSettings } = useBankroll();
   const [selectionError, setSelectionError] = useState<string | null>(null);
+  const [moveFrom, setMoveFrom] = useState("");
+  const [moveTo, setMoveTo] = useState("");
+  const [moveAmount, setMoveAmount] = useState("");
+  const [moving, setMoving] = useState(false);
 
   const move = async (wallet: Wallet, kind: "deposit" | "withdrawal") => {
     const verb = kind === "deposit" ? "deposit into" : "withdraw from";
@@ -78,6 +85,52 @@ const WalletsPanel = ({
   };
 
   const wallets = payload?.wallets ?? [];
+
+  // Defaults: from the richest bookie to the poorest, until the user picks.
+  const byBalance = [...wallets].sort((a, b) => b.balance - a.balance);
+  const fromWallet =
+    wallets.find((wallet) => wallet.id === moveFrom) ?? byBalance[0] ?? null;
+  const toWallet =
+    wallets.find((wallet) => wallet.id === moveTo && wallet.id !== fromWallet?.id) ??
+    byBalance.filter((wallet) => wallet.id !== fromWallet?.id).at(-1) ??
+    null;
+
+  const moveBetween = async () => {
+    if (!fromWallet || !toWallet) return;
+    const amount = Number(moveAmount.replace(/,/g, ""));
+    if (!Number.isFinite(amount) || amount < MIN_TRANSFER) {
+      onError(`Move at least ${formatAmount(MIN_TRANSFER)}.`, simulation);
+      return;
+    }
+    if (amount % TRANSFER_STEP !== 0) {
+      onError(`Use a round figure in steps of ${TRANSFER_STEP}.`, simulation);
+      return;
+    }
+    if (amount > fromWallet.balance) {
+      onError(
+        `${fromWallet.name} only holds ${formatAmount(fromWallet.balance)}, so you cannot move ${formatAmount(amount)}.`,
+        simulation,
+      );
+      return;
+    }
+    const ok = window.confirm(
+      `Move ${formatAmount(amount)} from ${fromWallet.name} to ${toWallet.name}?\n\n` +
+        "Withdraw it from the first bookie and deposit it into the second, then leave it " +
+        "15 minutes before the next arb.",
+    );
+    if (!ok) return;
+
+    setMoving(true);
+    try {
+      await onMove(fromWallet.id, toWallet.id, amount);
+      setMoveAmount("");
+      onError(null, simulation);
+    } catch (err) {
+      onError((err as Error).message, simulation);
+    } finally {
+      setMoving(false);
+    }
+  };
   const liquidity = payload?.liquidity ?? null;
   const bookies = selectedBookies(settings);
   const splitReady = hasSplit(settings);
@@ -244,6 +297,67 @@ const WalletsPanel = ({
             );
           })}
         </ul>
+      )}
+
+      {wallets.length > 1 && fromWallet && toWallet && (
+        <div className="wallets-move">
+          <span className="wallets-move-title">Move between bookies</span>
+          <label>
+            From
+            <select
+              value={fromWallet.id}
+              onChange={(event) => setMoveFrom(event.target.value)}
+              disabled={moving}
+            >
+              {wallets.map((wallet) => (
+                <option key={wallet.id} value={wallet.id}>
+                  {wallet.name} ({formatAmount(wallet.balance)})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            To
+            <select
+              value={toWallet.id}
+              onChange={(event) => setMoveTo(event.target.value)}
+              disabled={moving}
+            >
+              {wallets
+                .filter((wallet) => wallet.id !== fromWallet.id)
+                .map((wallet) => (
+                  <option key={wallet.id} value={wallet.id}>
+                    {wallet.name} ({formatAmount(wallet.balance)})
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            Amount
+            <input
+              type="number"
+              inputMode="numeric"
+              min={MIN_TRANSFER}
+              step={TRANSFER_STEP}
+              placeholder={String(MIN_TRANSFER)}
+              value={moveAmount}
+              onChange={(event) => setMoveAmount(event.target.value)}
+              disabled={moving}
+            />
+          </label>
+          <button
+            type="button"
+            className="wallets-move-button"
+            onClick={() => void moveBetween()}
+            disabled={moving || moveAmount.trim() === "" || fromWallet.balance < MIN_TRANSFER}
+          >
+            {moving ? "Moving…" : "Move"}
+          </button>
+          <p className="wallets-move-hint">
+            Steps of {TRANSFER_STEP}, no cap. Counts as one transfer, not new money, and leaves
+            Momo alone.
+          </p>
+        </div>
       )}
     </section>
   );

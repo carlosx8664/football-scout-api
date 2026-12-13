@@ -7,6 +7,7 @@ import {
   unallocatedFor,
   useBankroll,
 } from "../lib/bankroll";
+import { startRecycleCooldown } from "../lib/cooldown";
 import { useNotifications } from "../lib/notifications";
 import { useSimulation } from "../lib/simulation";
 import {
@@ -16,6 +17,7 @@ import {
   deleteCapitalInjection,
   fetchWallets,
   formatAmount,
+  recycleCapital,
   refreshWallets,
 } from "../lib/wallets";
 import type {
@@ -144,6 +146,21 @@ const WalletsDashboard = () => {
     [applyPayload, enabled, momoBalance],
   );
 
+  /** "Move between bookies": one recorded transfer, then the 15-minute cool-down. */
+  const handleMove = useCallback(
+    async (fromWalletId: string, toWalletId: string, amount: number) => {
+      const next = await recycleCapital(enabled, fromWalletId, toWalletId, amount);
+      applyPayload(next);
+      setRefreshToken((current) => current + 1);
+      startRecycleCooldown();
+      setToast(
+        `Moved ${formatAmount(next.recycle.amount)} from ${next.recycle.from} to ` +
+          `${next.recycle.to}. Wait 15 minutes before the next arb.`,
+      );
+    },
+    [applyPayload, enabled],
+  );
+
   const handleCapitalInjection = useCallback(
     async (amount: number) => {
       const next = await createCapitalInjection(amount, enabled);
@@ -257,6 +274,7 @@ const WalletsDashboard = () => {
           simulation={enabled}
           momo={momoBalance}
           onTransfer={handleTransfer}
+          onMove={handleMove}
           onError={reportError}
         />
         <RebalancingHints payload={payload} error={error} loading={loading} />
